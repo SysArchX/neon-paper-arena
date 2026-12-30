@@ -12,7 +12,7 @@
     constructor(canvas, miniCanvas) {
       this.canvas = canvas;
       // Opaque + low-latency context: the canvas is fully repainted every frame.
-      this.ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
+      this.ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
       this.mini = miniCanvas;
       this.mctx = miniCanvas.getContext('2d');
       this.lowFx = false;
@@ -47,7 +47,10 @@
     resize() {
       this.w = window.innerWidth;
       this.h = window.innerHeight;
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rawDpr = Math.min(window.devicePixelRatio || 1, 2);
+      // Cap the backing store (~6M pixels) so huge screens never exhaust canvas memory.
+      const area = Math.max(1, this.w * this.h);
+      this.dpr = Math.max(1, Math.min(rawDpr, Math.sqrt(6000000 / area)));
       this.canvas.width = Math.max(1, Math.round(this.w * this.dpr));
       this.canvas.height = Math.max(1, Math.round(this.h * this.dpr));
       // Keep a useful view of the arena on every screen shape.

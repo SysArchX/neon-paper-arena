@@ -42,10 +42,11 @@ Também funciona em qualquer hospedagem estática (Freebuff, GitHub Pages, Netli
 
 ## Android (APK)
 
-Baixe o APK na página de releases: **https://github.com/SysArchX/neon-paper-arena/releases/latest** (arquivo `NeonPaper-1.0.0.apk`).
+Baixe o APK na página de releases: **https://github.com/SysArchX/neon-paper-arena/releases/latest** (arquivo `NeonPaper-1.0.1.apk`).
 
 - Requer Android 8.0 (API 26) ou superior.
-- O app é um WebView offline: o jogo fica dentro do APK e abre sem internet. O multiplayer usa internet.
+- O app é um WebView offline: o jogo fica dentro do APK e abre sem internet. O multiplayer usa internet. O APK tem cerca de 230 KB porque o jogo é só código (HTML, CSS e JavaScript); não há imagens nem áudio externos.
+- Se o app não conseguir iniciar, ele mostra o motivo na tela em vez de fechar.
 - No celular, baixe o APK, permita “instalar apps desconhecidos” para o navegador ou gerenciador de arquivos e abra o arquivo para instalar.
 - O APK é assinado com uma chave RSA 4096 própria. A chave privada e a senha ficam fora do repositório; guarde-as para conseguir publicar atualizações futuras.
 
