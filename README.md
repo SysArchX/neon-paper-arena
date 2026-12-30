@@ -96,7 +96,7 @@ android/            projeto Android (WebView) que gera o APK
 
 ## Observações técnicas
 
-- A arena tem 96 × 96 células (2.688 × 2.688 unidades).
+- A arena tem 384 × 384 células (2.688 × 2.688 unidades).
 - A captura usa flood fill a partir da borda: toda célula não pertencente ao jogador que não consegue alcançar a borda fica presa pelo rastro e pelo território e é anexada. Território de oponentes dentro do loop também é tomado.
 - Loops muito pequenos (menos de 6 células de rastro ou 3 células internas) são cancelados sem captura.
 - Os bots planejam loops retangulares, evitam as bordas, voltam em segurança para o próprio território e tentam cruzar rastros próximos para tomar o território do oponente.
