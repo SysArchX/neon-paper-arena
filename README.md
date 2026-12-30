@@ -8,8 +8,9 @@ Jogo web de conquista de território inspirado em Paper.io 2. Usa só HTML5 Canv
 2. **Multiplayer:** um jogador clica em **Criar sala** e recebe um código de 4 caracteres. Os amigos digitam o código em **Entrar na sala**. O anfitrião inicia a partida.
 3. **Movimento:** no PC, o jogador segue o mouse. No celular, arraste o dedo na tela para usar o joystick virtual.
 4. **Captura:** saia da sua área colorida. Você deixa um rastro. Volte ao seu território para fechar o loop. A área interna vira sua.
-5. **Eliminação:** cruze o rastro de outro jogador para eliminá-lo. Se cruzar o próprio rastro, você é eliminado. Também é eliminado quem toca a borda da arena. Jogadores eliminados renascem em uma nova base após alguns segundos.
+5. **Eliminação e tomada:** cruze o rastro de outro jogador para eliminá-lo e **tomar todo o território dele**. A borda da arena é uma parede: você não morre ao encostar nela. Cruzar o próprio rastro também não mata: o loop fecha no ponto do cruzamento e captura a área. Jogadores eliminados renascem em uma nova base após alguns segundos.
 6. **Objetivo:** ter o maior percentual do mapa. O placar no topo mostra os líderes em tempo real.
+7. **Sequência:** capturas em até 9 segundos uma da outra aumentam a sequência e multiplicam o XP (até x3). Os desafios de hoje ficam no menu e dão XP extra.
 
 ## Progresso
 
@@ -42,7 +43,7 @@ Também funciona em qualquer hospedagem estática (Freebuff, GitHub Pages, Netli
 
 ## Android (APK)
 
-Baixe o APK na página de releases: **https://github.com/SysArchX/neon-paper-arena/releases/latest** (arquivo `NeonPaper-1.0.1.apk`).
+Baixe o APK na página de releases: **https://github.com/SysArchX/neon-paper-arena/releases/latest** (arquivo `NeonPaper-1.0.2.apk`).
 
 - Requer Android 8.0 (API 26) ou superior.
 - O app é um WebView offline: o jogo fica dentro do APK e abre sem internet. O multiplayer usa internet. O APK tem cerca de 230 KB porque o jogo é só código (HTML, CSS e JavaScript); não há imagens nem áudio externos.
@@ -88,6 +89,7 @@ android/            projeto Android (WebView) que gera o APK
 ## Controles
 
 - **Mouse:** mova para guiar. Clique para fixar a direção do clique.
+- **Regras:** a borda é parede, não mata. Cruzar o próprio rastro fecha o loop e captura. Cruzar o rastro de um oponente toma todo o território dele.
 - **Toque:** arraste em qualquer ponto da tela para abrir o joystick.
 - **Esc:** abre e fecha o menu de pausa. No offline, a partida pausa. No multiplayer, ela continua.
 - **♪ / ✕:** liga ou desliga o som; fecha o menu de pausa.
@@ -97,5 +99,7 @@ android/            projeto Android (WebView) que gera o APK
 - A arena tem 96 × 96 células (2.688 × 2.688 unidades).
 - A captura usa flood fill a partir da borda: toda célula não pertencente ao jogador que não consegue alcançar a borda fica presa pelo rastro e pelo território e é anexada. Território de oponentes dentro do loop também é tomado.
 - Loops muito pequenos (menos de 6 células de rastro ou 3 células internas) são cancelados sem captura.
-- Os bots planejam loops retangulares, evitam as bordas, voltam em segurança para o próprio território e tentam cruzar rastros próximos.
+- Os bots planejam loops retangulares, evitam as bordas, voltam em segurança para o próprio território e tentam cruzar rastros próximos para tomar o território do oponente.
+- Cruzar o rastro de um oponente elimina a vítima e transfere todas as células dela para quem cruzou. Mortes por outros motivos deixam o território vazio.
+- Os desafios diários (células, eliminações e loops) ficam salvos no perfil e são renovados a cada dia.
 - Os sons são gerados em tempo real. Não há arquivos de áudio, imagens externas nem fontes remotas.

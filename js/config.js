@@ -12,10 +12,10 @@
   NP.WORLD = NP.CELL * NP.COLS; // 2688 x 2688 world units
   NP.TOTAL = NP.COLS * NP.ROWS;
   NP.PLAYER_RADIUS = 15;
-  NP.PLAYER_SPEED = 176;
-  NP.BOT_SPEED = 158;
-  NP.TURN_RATE = 6.6;
-  NP.BOT_TURN_RATE = 5.8;
+  NP.PLAYER_SPEED = 198;
+  NP.BOT_SPEED = 170;
+  NP.TURN_RATE = 7.4;
+  NP.BOT_TURN_RATE = 6.2;
   NP.BASE_RADIUS = 2; // 5 x 5 starting base
   NP.MIN_TRAIL_CELLS = 6;
   NP.MIN_ENCLOSED_CELLS = 3;
@@ -145,6 +145,34 @@
     bestCapture: 0,
     matches: 0,
     sound: true,
+    daily: null,
+  };
+
+  // Daily goals: small, reachable objectives that reset every day.
+  NP.DAILY_GOALS = [
+    { id: 'cells', label: 'Capture 250 células', target: 250, xp: 120 },
+    { id: 'kills', label: 'Elimine 2 oponentes', target: 2, xp: 150 },
+    { id: 'loops', label: 'Feche 4 loops', target: 4, xp: 100 },
+  ];
+
+  NP.todayKey = function () {
+    const d = new Date();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return d.getFullYear() + '-' + m + '-' + day;
+  };
+
+  NP.ensureDaily = function (profile) {
+    const today = NP.todayKey();
+    if (!profile.daily || typeof profile.daily !== 'object' || profile.daily.date !== today) {
+      profile.daily = { date: today, cells: 0, kills: 0, loops: 0, done: [] };
+    }
+    const d = profile.daily;
+    d.cells = Math.max(0, Math.floor(Number(d.cells) || 0));
+    d.kills = Math.max(0, Math.floor(Number(d.kills) || 0));
+    d.loops = Math.max(0, Math.floor(Number(d.loops) || 0));
+    if (!Array.isArray(d.done)) d.done = [];
+    return d;
   };
 
   NP.sanitizeName = function (raw) {
@@ -161,7 +189,10 @@
       const base = Object.assign({}, NP.DEFAULT_PROFILE);
       try {
         const raw = window.localStorage.getItem(NP.STORAGE_KEY);
-        if (!raw) return base;
+        if (!raw) {
+          NP.ensureDaily(base);
+          return base;
+        }
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object') return base;
         base.name = NP.sanitizeName(parsed.name);
@@ -176,13 +207,17 @@
         base.sound = parsed.sound !== false;
         const skin = NP.SKINS.find((s) => s.id === parsed.skin);
         if (skin && NP.isSkinUnlocked(skin, base)) base.skin = skin.id;
+        base.daily = parsed.daily && typeof parsed.daily === 'object' ? parsed.daily : null;
+        NP.ensureDaily(base);
         return base;
       } catch (err) {
+        NP.ensureDaily(base);
         return base;
       }
     },
     save(profile) {
       try {
+        NP.ensureDaily(profile);
         window.localStorage.setItem(NP.STORAGE_KEY, JSON.stringify(profile));
         return true;
       } catch (err) {

@@ -324,11 +324,10 @@
           p.y += dirY * stepLen;
           remaining -= stepLen;
 
+          // The arena border is a wall, not a death zone.
           if (p.x < BOUND || p.x > WORLD - BOUND || p.y < BOUND || p.y > WORLD - BOUND) {
             p.x = NP.clamp(p.x, BOUND, WORLD - BOUND);
             p.y = NP.clamp(p.y, BOUND, WORLD - BOUND);
-            this.eliminate(p, 0, 'edge');
-            break;
           }
           this._handleCell(p);
         }
@@ -372,9 +371,11 @@
         return;
       }
 
-      // Crossing the own trail is fatal.
+      // Crossing the own trail is not fatal: the whole trail forms a closed loop
+      // (the new stretch ends on an old trail cell), so close and capture it.
       if (p.trailSet.has(idx)) {
-        this.eliminate(p, p.id, 'self');
+        this._finishTrail(p, idx);
+        p.lastCell = idx;
         return;
       }
 
@@ -512,9 +513,20 @@
         }
       }
 
+      // Crossing an opponent's trail hands their whole territory to the attacker.
+      // Other causes (own trail) leave the territory empty for anyone to take.
+      const giveTerritory = cause === 'trail' && !!creditKiller;
       const owner = this.owner;
+      let takenCells = 0;
       for (let i = 0; i < TOTAL; i++) {
-        if (owner[i] === p.id) owner[i] = 0;
+        if (owner[i] === p.id) {
+          if (giveTerritory) {
+            owner[i] = creditKiller.id;
+            takenCells++;
+          } else {
+            owner[i] = 0;
+          }
+        }
       }
       this.recount();
 
@@ -525,7 +537,21 @@
         c: cause,
         x: round1(p.x),
         y: round1(p.y),
+        taken: takenCells,
       });
+      if (giveTerritory && takenCells > 0) {
+        this._emit({
+          t: 'capture',
+          id: creditKiller.id,
+          cells: takenCells,
+          enclosed: takenCells,
+          takeover: 1,
+          pct: round2(creditKiller.pct),
+          x: round1(creditKiller.x),
+          y: round1(creditKiller.y),
+          pts: [],
+        });
+      }
       return true;
     }
 

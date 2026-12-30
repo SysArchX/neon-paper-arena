@@ -350,17 +350,37 @@
     ctx.fillRect(-r, -r, r * 2, r * 2);
     ctx.restore();
 
-    // Rim
-    ctx.lineWidth = Math.max(1.3, r * 0.13);
-    ctx.strokeStyle = 'rgba(4,7,18,.62)';
+    // Rim (thick cartoon outline like Paper.io characters)
+    ctx.lineWidth = Math.max(1.6, r * 0.17);
+    ctx.strokeStyle = 'rgba(4,7,18,.78)';
     ctx.beginPath();
     ctx.arc(0, 0, r - ctx.lineWidth * 0.4, 0, TAU);
     ctx.stroke();
-    ctx.lineWidth = Math.max(0.9, r * 0.055);
-    ctx.strokeStyle = 'rgba(255,255,255,.4)';
+    ctx.lineWidth = Math.max(0.9, r * 0.06);
+    ctx.strokeStyle = 'rgba(255,255,255,.5)';
     ctx.beginPath();
-    ctx.arc(0, 0, r - r * 0.16, -2.55, -0.5);
+    ctx.arc(0, 0, r - r * 0.2, -2.55, -0.5);
     ctx.stroke();
+
+    if (options.eyes) {
+      // Two cute eyes that look where the character is heading.
+      const blink = Math.sin((time || 0) * 1.9 + 0.7) > 0.988 ? 0.16 : 1;
+      for (let side = -1; side <= 1; side += 2) {
+        ctx.beginPath();
+        ctx.ellipse(r * 0.28, side * r * 0.42, r * 0.24, r * 0.28 * blink, 0, 0, TAU);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(6,10,24,0.6)';
+        ctx.lineWidth = Math.max(0.8, r * 0.055);
+        ctx.stroke();
+        if (blink > 0.5) {
+          ctx.beginPath();
+          ctx.arc(r * 0.4, side * r * 0.42, r * 0.12, 0, TAU);
+          ctx.fillStyle = '#071022';
+          ctx.fill();
+        }
+      }
+    }
 
     if (options.facing) {
       // Small arrow-head so the player can see the movement direction.
@@ -395,6 +415,6 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size, size);
     const r = size * (options.radius || 0.33);
-    NP.drawSkin(ctx, skin, size / 2, size / 2, r, 0, 0, { glow: 0.65, facing: false });
+    NP.drawSkin(ctx, skin, size / 2, size / 2, r, 0, 0, { glow: 0.65, eyes: true });
   };
 })();

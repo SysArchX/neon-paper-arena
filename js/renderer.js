@@ -8,6 +8,17 @@
   const WORLD = NP.WORLD;
   const TAU = Math.PI * 2;
 
+  function roundRectPath(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
   class Renderer {
     constructor(canvas, miniCanvas) {
       this.canvas = canvas;
@@ -41,7 +52,65 @@
 
       this.particles = [];
       this.particleRng = NP.mulberry32(0x51f15e);
+      this.shakeT = 0;
+      this.shakeAmp = 0;
+      this.shakeX = 0;
+      this.shakeY = 0;
+      this.floorCanvas = this._buildFloor();
+      this.wallPattern = this.ctx.createPattern(this._buildWallTile(), 'repeat');
       this.resize();
+    }
+
+    _buildFloor() {
+      const size = 384;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const g = c.getContext('2d');
+      const base = g.createRadialGradient(size * 0.5, size * 0.42, size * 0.02, size * 0.5, size * 0.5, size * 0.74);
+      base.addColorStop(0, '#17255c');
+      base.addColorStop(0.45, '#0d1638');
+      base.addColorStop(1, '#070b1d');
+      g.fillStyle = base;
+      g.fillRect(0, 0, size, size);
+      const clouds = [
+        [0.2, 0.24, 0.26, 'rgba(34,230,255,0.20)'],
+        [0.8, 0.2, 0.28, 'rgba(123,92,255,0.24)'],
+        [0.72, 0.82, 0.3, 'rgba(255,61,184,0.16)'],
+        [0.16, 0.8, 0.26, 'rgba(87,255,154,0.10)'],
+      ];
+      clouds.forEach((cl) => {
+        const rg = g.createRadialGradient(cl[0] * size, cl[1] * size, 0, cl[0] * size, cl[1] * size, cl[2] * size);
+        rg.addColorStop(0, cl[3]);
+        rg.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = rg;
+        g.fillRect(0, 0, size, size);
+      });
+      return c;
+    }
+
+    _buildWallTile() {
+      const size = 36;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const g = c.getContext('2d');
+      g.fillStyle = 'rgba(17,11,38,0.94)';
+      g.fillRect(0, 0, size, size);
+      g.strokeStyle = 'rgba(255,79,216,0.5)';
+      g.lineWidth = 9;
+      for (let o = -size; o < size * 2; o += 18) {
+        g.beginPath();
+        g.moveTo(o, 0);
+        g.lineTo(o + size, size);
+        g.stroke();
+      }
+      return c;
+    }
+
+    shakeScreen(amp, time) {
+      this.shakeAmp = Math.max(this.shakeAmp, amp || 8);
+      this.shakeT = Math.max(this.shakeT, time || 0.35);
     }
 
     resize() {
@@ -75,9 +144,11 @@
         const p = players[i];
         const skin = NP.getSkin(p.skinId);
         const rgb = NP.hexToRgb(skin.base);
+        const alpha = p.id === this.focusId ? 0.56 : 0.46;
         this.ownerColors.set(p.id, {
-          fill: `rgba(${rgb.r},${rgb.g},${rgb.b},0.37)`,
-          mini: `rgba(${rgb.r},${rgb.g},${rgb.b},0.88)`,
+          fill: `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha})`,
+          fill2: `rgba(${rgb.r},${rgb.g},${rgb.b},${(alpha - 0.1).toFixed(2)})`,
+          mini: `rgba(${rgb.r},${rgb.g},${rgb.b},0.9)`,
           base: skin.base,
           glow: skin.glow || skin.base,
           rgb,
@@ -95,8 +166,10 @@
         if (!id) continue;
         const col = this.ownerColors.get(id);
         if (!col) continue;
-        g.fillStyle = col.fill;
-        g.fillRect(i % COLS, (i / COLS) | 0, 1, 1);
+        const c = i % COLS;
+        const r = (i / COLS) | 0;
+        g.fillStyle = ((c + r) & 1) ? col.fill2 : col.fill;
+        g.fillRect(c, r, 1, 1);
       }
       this.territoryVersion = version;
     }
@@ -205,10 +278,12 @@
         sizeMax: 4.2,
         ring: { r0: 18, r1: 72 + Math.min(70, cells * 0.35), life: 0.48, color: skin.accent, width: 3 },
       });
+      if (cells >= 60) this.shakeScreen(4, 0.22);
     }
 
     spawnElimination(x, y, skinId) {
       const skin = NP.getSkin(skinId);
+      this.shakeScreen(9, 0.34);
       this.burst(x, y, {
         count: 44,
         confetti: 16,
@@ -366,6 +441,21 @@
       if (halfH * 2 >= WORLD) this.cam.y = WORLD / 2;
       else this.cam.y = NP.clamp(this.cam.y, halfH, WORLD - halfH);
 
+      if (this.shakeT > 0 && !frame.paused) {
+        this.shakeT = Math.max(0, this.shakeT - dt);
+        const k = this.shakeAmp * (this.shakeT / 0.4);
+        this.shakeX = (Math.random() * 2 - 1) * k;
+        this.shakeY = (Math.random() * 2 - 1) * k;
+        if (this.shakeT <= 0) {
+          this.shakeAmp = 0;
+          this.shakeX = 0;
+          this.shakeY = 0;
+        }
+      } else if (this.shakeT <= 0) {
+        this.shakeX = 0;
+        this.shakeY = 0;
+      }
+
       if (!frame.paused) this._updateParticles(dt);
 
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -376,7 +466,7 @@
 
       // ---- World space ----
       ctx.save();
-      ctx.translate(w / 2, h / 2);
+      ctx.translate(w / 2 + this.shakeX, h / 2 + this.shakeY);
       ctx.scale(zoom, zoom);
       ctx.translate(-this.cam.x, -this.cam.y);
 
@@ -385,18 +475,9 @@
       const viewX1 = this.cam.x + halfW;
       const viewY1 = this.cam.y + halfH;
 
-      // Arena floor
-      if (this.lowFx) {
-        ctx.fillStyle = '#0a1128';
-        ctx.fillRect(0, 0, WORLD, WORLD);
-      } else {
-        const floor = ctx.createRadialGradient(WORLD * 0.5, WORLD * 0.45, 80, WORLD * 0.5, WORLD * 0.5, WORLD * 0.72);
-        floor.addColorStop(0, '#101a3c');
-        floor.addColorStop(0.55, '#0a1128');
-        floor.addColorStop(1, '#070b1a');
-        ctx.fillStyle = floor;
-        ctx.fillRect(0, 0, WORLD, WORLD);
-      }
+      // Arena floor (cached artwork with soft colour clouds)
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(this.floorCanvas, 0, 0, COLS, ROWS, 0, 0, WORLD, WORLD);
 
       // Grid lines (fine + major)
       ctx.lineWidth = 1 / zoom;
@@ -404,7 +485,7 @@
       const endX = Math.min(WORLD, viewX1);
       const startY = Math.max(0, viewY0);
       const endY = Math.min(WORLD, viewY1);
-      ctx.strokeStyle = 'rgba(125,165,255,0.045)';
+      ctx.strokeStyle = 'rgba(135,175,255,0.07)';
       ctx.beginPath();
       for (let gx = Math.floor(startX / CELL) * CELL; gx <= endX; gx += CELL) {
         ctx.moveTo(gx, startY);
@@ -415,7 +496,7 @@
         ctx.lineTo(endX, gy);
       }
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(130,175,255,0.085)';
+      ctx.strokeStyle = 'rgba(140,185,255,0.14)';
       ctx.beginPath();
       const major = CELL * 8;
       for (let gx = Math.floor(startX / major) * major; gx <= endX; gx += major) {
@@ -427,6 +508,14 @@
         ctx.lineTo(endX, gy);
       }
       ctx.stroke();
+      // Bright dots at the major crossings.
+      ctx.fillStyle = 'rgba(160,200,255,0.3)';
+      const dot = 3.2 / zoom;
+      for (let gx = Math.floor(startX / major) * major; gx <= endX; gx += major) {
+        for (let gy = Math.floor(startY / major) * major; gy <= endY; gy += major) {
+          ctx.fillRect(gx - dot / 2, gy - dot / 2, dot, dot);
+        }
+      }
 
       // Territory fills
       ctx.imageSmoothingEnabled = false;
@@ -441,22 +530,34 @@
         const p = players[i];
         if (!p.alive || !p.poly || !p.poly.length) continue;
         const skin = NP.getSkin(p.skinId);
+        const path = new Path2D();
+        path.moveTo(p.poly[0].x, p.poly[0].y);
+        for (let j = 1; j < p.poly.length; j++) path.lineTo(p.poly[j].x, p.poly[j].y);
+        path.lineTo(p.x, p.y);
         ctx.globalAlpha = (p.trailCells && p.trailCells.length) || p.trailing ? 1 : 0.85;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(p.poly[0].x, p.poly[0].y);
-        for (let j = 1; j < p.poly.length; j++) ctx.lineTo(p.poly[j].x, p.poly[j].y);
-        ctx.lineTo(p.x, p.y);
-        ctx.strokeStyle = NP.rgba(skin.glow || skin.base, 0.26);
-        ctx.lineWidth = 19;
-        ctx.stroke();
+        if (!this.lowFx) {
+          ctx.save();
+          ctx.shadowColor = skin.glow || skin.base;
+          ctx.shadowBlur = 20;
+          ctx.strokeStyle = NP.rgba(skin.base, 0.9);
+          ctx.lineWidth = 10;
+          ctx.stroke(path);
+          ctx.restore();
+        }
+        ctx.strokeStyle = 'rgba(6,9,24,0.5)';
+        ctx.lineWidth = 15.5;
+        ctx.stroke(path);
         ctx.strokeStyle = skin.base;
-        ctx.lineWidth = 9;
-        ctx.stroke();
-        ctx.strokeStyle = NP.rgba(skin.accent, 0.8);
-        ctx.lineWidth = 2.8;
-        ctx.stroke();
+        ctx.lineWidth = 11;
+        ctx.stroke(path);
+        ctx.strokeStyle = skin.accent;
+        ctx.lineWidth = 4.2;
+        ctx.stroke(path);
+        ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke(path);
       }
       ctx.globalAlpha = 1;
 
@@ -469,7 +570,7 @@
         // soft shadow
         ctx.fillStyle = 'rgba(0,0,0,0.36)';
         ctx.beginPath();
-        ctx.ellipse(p.x + 2, p.y + 7, 19, 11, 0, 0, TAU);
+        ctx.ellipse(p.x + 2, p.y + 8, 20, 10, 0, 0, TAU);
         ctx.fill();
         // shield ring
         if (p.shield > 0) {
@@ -477,40 +578,59 @@
           ctx.strokeStyle = NP.rgba(skin.accent, 0.25 + 0.35 * pulse);
           ctx.lineWidth = 3;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 24 + pulse * 3, 0, TAU);
+          ctx.arc(p.x, p.y, 25 + pulse * 3, 0, TAU);
           ctx.stroke();
         }
-        NP.drawSkin(ctx, skin, p.x, p.y, NP.PLAYER_RADIUS, p.angle, time, { glow: 0.62, facing: true });
         if (p.id === localId) {
-          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-          ctx.lineWidth = 2.2;
+          const a0 = time * 1.8;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = NP.rgba(skin.glow || skin.base, 0.5);
+          ctx.lineWidth = 6;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 21, 0, TAU);
+          ctx.arc(p.x, p.y, 26, 0, TAU);
           ctx.stroke();
-          ctx.strokeStyle = NP.rgba(skin.glow || skin.base, 0.4);
-          ctx.lineWidth = 5;
+          ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+          ctx.lineWidth = 2.6;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 24.5, 0, TAU);
+          ctx.arc(p.x, p.y, 22.5, a0, a0 + 1.35);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 22.5, a0 + Math.PI, a0 + Math.PI + 1.35);
           ctx.stroke();
         }
+        NP.drawSkin(ctx, skin, p.x, p.y, NP.PLAYER_RADIUS, p.angle, time, { glow: 0.8, eyes: true });
       }
 
       // Particles
       this._drawParticles(ctx);
 
-      // Arena danger border
+      // Arena wall: the border is a solid neon wall, not a death zone.
+      const wallW = CELL * 2;
+      if (this.wallPattern) {
+        ctx.fillStyle = this.wallPattern;
+        ctx.fillRect(-wallW, -wallW, WORLD + wallW * 2, wallW);
+        ctx.fillRect(-wallW, WORLD, WORLD + wallW * 2, wallW);
+        ctx.fillRect(-wallW, 0, wallW, WORLD);
+        ctx.fillRect(WORLD, 0, wallW, WORLD);
+      }
       ctx.save();
       if (!this.lowFx) {
         ctx.shadowColor = '#ff4fd8';
         ctx.shadowBlur = 26;
       }
-      ctx.strokeStyle = 'rgba(255,79,216,0.9)';
-      ctx.lineWidth = this.lowFx ? 10 : 6;
+      ctx.strokeStyle = 'rgba(255,79,216,0.95)';
+      ctx.lineWidth = this.lowFx ? 10 : 7;
       ctx.strokeRect(0, 0, WORLD, WORLD);
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(110,230,255,0.7)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(4, 4, WORLD - 8, WORLD - 8);
+      ctx.strokeStyle = 'rgba(110,230,255,0.8)';
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(6, 6, WORLD - 12, WORLD - 12);
+      ctx.setLineDash([CELL * 0.9, CELL * 0.9]);
+      ctx.lineDashOffset = -time * 70;
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+      ctx.lineWidth = 2.6;
+      ctx.strokeRect(17, 17, WORLD - 34, WORLD - 34);
+      ctx.setLineDash([]);
       ctx.restore();
 
       ctx.restore();
@@ -580,11 +700,23 @@
       paths.forEach((path, id) => {
         const col = this.ownerColors.get(id);
         if (!col) return;
-        ctx.strokeStyle = NP.rgba(col.base, 0.24);
-        ctx.lineWidth = Math.max(5, 6.2 / zoom);
+        if (!this.lowFx) {
+          ctx.save();
+          ctx.shadowColor = col.glow;
+          ctx.shadowBlur = 16;
+          ctx.strokeStyle = NP.rgba(col.base, 0.8);
+          ctx.lineWidth = Math.max(3.4, 4 / zoom);
+          ctx.stroke(path);
+          ctx.restore();
+        }
+        ctx.strokeStyle = 'rgba(6,9,24,0.6)';
+        ctx.lineWidth = Math.max(6, 7.5 / zoom);
         ctx.stroke(path);
         ctx.strokeStyle = col.base;
-        ctx.lineWidth = Math.max(2.2, 2.5 / zoom);
+        ctx.lineWidth = Math.max(3, 4 / zoom);
+        ctx.stroke(path);
+        ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+        ctx.lineWidth = Math.max(1, 1.4 / zoom);
         ctx.stroke(path);
       });
     }
@@ -596,44 +728,49 @@
       for (let i = 0; i < players.length; i++) {
         const p = players[i];
         if (!p.alive) continue;
-        const sx = (p.x - this.cam.x) * zoom + w / 2;
-        const sy = (p.y - this.cam.y) * zoom + h / 2;
-        if (sx < -120 || sx > w + 120 || sy < -40 || sy > h + 60) continue;
+        const sx = (p.x - this.cam.x) * zoom + w / 2 + this.shakeX;
+        const sy = (p.y - this.cam.y) * zoom + h / 2 + this.shakeY;
+        if (sx < -140 || sx > w + 140 || sy < -40 || sy > h + 60) continue;
         const elite = p.id === localId;
+        const skin = NP.getSkin(p.skinId);
         const rank = NP.RANKS[NP.clamp(p.rankIndex || 0, 0, NP.RANKS.length - 1)];
-        ctx.font = elite ? '800 12px "Segoe UI", system-ui, sans-serif' : '700 11.5px "Segoe UI", system-ui, sans-serif';
+        const font = elite ? '800 12.5px "Segoe UI", system-ui, sans-serif' : '700 12px "Segoe UI", system-ui, sans-serif';
+        ctx.font = font;
         const label = p.name;
         const tw = ctx.measureText(label).width;
-        const total = tw + 18;
-        const baseX = sx - total / 2;
-        const labelY = sy - 31 - Math.min(10, NP.PLAYER_RADIUS * zoom * 0.25);
+        const pillH = 23;
+        const pillW = 24 + tw + 9;
+        const pillX = sx - pillW / 2;
+        const labelY = sy - 36 - Math.min(10, NP.PLAYER_RADIUS * zoom * 0.25);
+        const pillY = labelY - pillH / 2;
+
+        // Rounded pill behind the label.
+        roundRectPath(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+        ctx.fillStyle = elite ? 'rgba(6,11,30,0.9)' : 'rgba(5,9,24,0.72)';
+        ctx.fill();
+        ctx.lineWidth = elite ? 1.6 : 1;
+        ctx.strokeStyle = elite ? NP.rgba(skin.base, 0.9) : 'rgba(126,156,255,0.28)';
+        ctx.stroke();
 
         // rank chip
-        const bx = baseX + 7.5;
+        const bx = pillX + 12.5;
         const bg = ctx.createLinearGradient(bx - 7, labelY - 7, bx + 7, labelY + 7);
         bg.addColorStop(0, rank.color);
         bg.addColorStop(1, rank.color2);
         ctx.fillStyle = bg;
         ctx.beginPath();
-        ctx.arc(bx, labelY, 7.5, 0, TAU);
+        ctx.arc(bx, labelY, 8, 0, TAU);
         ctx.fill();
-        ctx.strokeStyle = elite ? 'rgba(255,255,255,0.9)' : 'rgba(4,6,15,0.7)';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
         ctx.fillStyle = '#0b0d18';
-        ctx.font = '900 6.5px "Segoe UI", system-ui, sans-serif';
+        ctx.font = '900 7px "Segoe UI", system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(rank.short, bx, labelY + 0.5);
 
         // name
         ctx.textAlign = 'left';
-        ctx.font = elite ? '800 12px "Segoe UI", system-ui, sans-serif' : '700 11.5px "Segoe UI", system-ui, sans-serif';
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = 3.6;
-        ctx.strokeStyle = 'rgba(3,5,12,0.92)';
-        ctx.strokeText(label, baseX + 18, labelY);
-        ctx.fillStyle = elite ? '#ffffff' : 'rgba(236,242,255,0.95)';
-        ctx.fillText(label, baseX + 18, labelY);
+        ctx.font = font;
+        ctx.fillStyle = elite ? '#ffffff' : 'rgba(236,242,255,0.96)';
+        ctx.fillText(label, pillX + 24, labelY + 0.5);
       }
     }
 

@@ -39,6 +39,9 @@
         clientPlayersById: new Map(),
         onlineMetaList: [],
         modalOpen: false,
+        combo: 0,
+        comboTimer: 0,
+        wasLeader: false,
         lobby: { code: '', role: 'host', players: [] },
         creating: false,
         joining: false,
@@ -68,6 +71,7 @@
       this.ui = {};
       this.toastQueue = [];
       this.toastBusy = false;
+      this.bannerTimeout = null;
       this.hintTimeout = null;
       this.popupTimers = new Set();
       this.lastFrame = 0;
@@ -83,6 +87,7 @@
     init() {
       const ids = [
         'screen-menu', 'screen-lobby', 'screen-game', 'toasts',
+        'daily-goals', 'combo-badge', 'big-banner',
         'sound-toggle', 'player-name', 'btn-offline', 'btn-create-room', 'room-code-input', 'btn-join-room',
         'profile-avatar', 'profile-name', 'profile-rank-badge', 'profile-rank-name', 'profile-xp-total',
         'profile-xp-fill', 'profile-xp-next', 'stat-best-pct', 'stat-kills', 'stat-loops',
@@ -105,6 +110,7 @@
       this.bindEvents();
       this.updateProfileUI();
       this.renderSkins();
+      this.renderDaily();
       this.updateSoundUI();
       this.showScreen('menu');
 
@@ -371,12 +377,30 @@
         p.bestCapture = Math.max(p.bestCapture || 0, Number(gain.cells) || 0);
         p.bestPct = Math.max(p.bestPct || 0, Number(gain.pct) || 0);
       }
+
+      // Daily goals: progress plus a bonus as soon as each one is completed.
+      const daily = NP.ensureDaily(p);
+      const completedNow = [];
+      if (gain.capture) {
+        daily.cells += Math.max(0, Math.round(Number(gain.cells) || 0));
+        daily.loops += 1;
+      }
+      if (gain.kill) daily.kills += 1;
+      for (let i = 0; i < NP.DAILY_GOALS.length; i++) {
+        const goal = NP.DAILY_GOALS[i];
+        if (daily[goal.id] >= goal.target && daily.done.indexOf(goal.id) < 0) {
+          daily.done.push(goal.id);
+          p.xp += goal.xp;
+          completedNow.push(goal);
+        }
+      }
       NP.ProfileStore.save(p);
 
       const newRankIndex = NP.getRankIndex(p.xp);
       const newlyUnlocked = NP.SKINS.filter((s) => NP.isSkinUnlocked(s, p) && !prevUnlocked.has(s.id));
 
       this.updateProfileUI();
+      this.renderDaily();
       if (newRankIndex !== prevRankIndex || newlyUnlocked.length) this.renderSkins();
 
       if (newRankIndex > prevRankIndex) {
@@ -389,6 +413,14 @@
       if (newlyUnlocked.length) {
         this.audio.unlockSkin();
         this.toast('Nova skin desbloqueada: ' + newlyUnlocked.map((s) => s.name).join(', '), 'skin');
+      }
+      if (completedNow.length) {
+        this.audio.unlockSkin();
+        for (let i = 0; i < completedNow.length; i++) {
+          const goal = completedNow[i];
+          this.toast('Desafio do dia concluído: ' + goal.label + ' (+' + goal.xp + ' XP)', 'success');
+        }
+        this.banner('DESAFIO CONCLUÍDO!', 'daily');
       }
     }
 
@@ -449,6 +481,77 @@
       }, 3300);
     }
 
+    banner(text, kind) {
+      const el = this.ui['big-banner'];
+      if (!el) return;
+      el.textContent = text;
+      el.className = 'big-banner';
+      void el.offsetWidth;
+      el.classList.add('show');
+      if (kind) el.classList.add('banner-' + kind);
+      clearTimeout(this.bannerTimeout);
+      this.bannerTimeout = setTimeout(() => el.classList.remove('show'), 1500);
+    }
+
+    updateComboUI() {
+      const el = this.ui['combo-badge'];
+      if (!el) return;
+      const s = this.state;
+      if (s.combo > 1) {
+        const mult = 1 + Math.min(s.combo - 1, 8) * 0.25;
+        el.textContent = 'SEQUÊNCIA x' + s.combo + ' · XP x' + (Math.round(mult * 100) / 100).toString().replace('.', ',');
+        el.classList.add('show');
+        el.classList.remove('pop');
+        void el.offsetWidth;
+        el.classList.add('pop');
+      } else {
+        el.classList.remove('show');
+      }
+    }
+
+    renderDaily() {
+      const box = this.ui['daily-goals'];
+      if (!box) return;
+      const d = NP.ensureDaily(this.profile);
+      box.textContent = '';
+      const head = document.createElement('div');
+      head.className = 'daily-head';
+      const title = document.createElement('span');
+      title.className = 'eyebrow';
+      title.textContent = 'DESAFIOS DE HOJE';
+      const hint = document.createElement('span');
+      hint.className = 'daily-hint';
+      const doneCount = NP.DAILY_GOALS.filter((g) => d.done.indexOf(g.id) >= 0).length;
+      hint.textContent = doneCount + '/' + NP.DAILY_GOALS.length + ' concluídos';
+      head.appendChild(title);
+      head.appendChild(hint);
+      box.appendChild(head);
+      NP.DAILY_GOALS.forEach((goal) => {
+        const value = Math.min(d[goal.id] || 0, goal.target);
+        const done = d.done.indexOf(goal.id) >= 0;
+        const row = document.createElement('div');
+        row.className = 'daily-row' + (done ? ' done' : '');
+        const top = document.createElement('div');
+        top.className = 'daily-row-top';
+        const label = document.createElement('span');
+        label.className = 'daily-label';
+        label.textContent = goal.label;
+        const val = document.createElement('span');
+        val.className = 'daily-val';
+        val.textContent = done ? '✓ +' + goal.xp + ' XP' : value + '/' + goal.target + ' · +' + goal.xp + ' XP';
+        top.appendChild(label);
+        top.appendChild(val);
+        const track = document.createElement('div');
+        track.className = 'daily-track';
+        const fill = document.createElement('i');
+        fill.style.width = Math.round((value / goal.target) * 100) + '%';
+        track.appendChild(fill);
+        row.appendChild(top);
+        row.appendChild(track);
+        box.appendChild(row);
+      });
+    }
+
     showScreen(name) {
       this.state.screen = name;
       ['screen-menu', 'screen-lobby', 'screen-game'].forEach((id) => {
@@ -462,8 +565,8 @@
       const hint = this.ui['game-hint'];
       const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
       hint.textContent = coarse
-        ? 'Arraste o dedo na tela para se mover. Saia da sua área, dê a volta e volte para capturar.'
-        : 'Mova o mouse para guiar o rastro. Saia da sua área, dê a volta e volte para capturar.';
+        ? 'Arraste o dedo para se mover. Saia da sua área, dê a volta e volte para capturar. Cruze o rastro de um oponente para tomar o território dele.'
+        : 'Mova o mouse para guiar o rastro. Saia da sua área, dê a volta e volte para capturar. Cruze o rastro de um oponente para tomar o território dele.';
       hint.classList.add('show');
       clearTimeout(this.hintTimeout);
       this.hintTimeout = setTimeout(() => hint.classList.remove('show'), 6500);
@@ -518,19 +621,25 @@
       } else if (ev.v === localId) {
         item.classList.add('local-loss');
         if (killer) {
-          add('span', null, ev.c === 'territory' ? 'Você perdeu tudo para ' : 'Você foi eliminado por ');
+          add('span', null, 'Você perdeu tudo para ');
           add('strong', null, killer.name);
         } else {
           add('span', null, 'Você foi eliminado');
         }
       } else if (ev.k === localId && killer) {
         item.classList.add('local-win');
-        add('span', null, 'Você eliminou ');
-        add('strong', null, victimName);
-        add('span', null, '!');
+        if (ev.c === 'trail') {
+          add('span', null, 'Você tomou o território de ');
+          add('strong', null, victimName);
+          add('span', null, '!');
+        } else {
+          add('span', null, 'Você eliminou ');
+          add('strong', null, victimName);
+          add('span', null, '!');
+        }
       } else if (killer) {
         add('strong', null, killer.name);
-        add('span', null, ev.c === 'territory' ? ' tomou o território de ' : ' cruzou o rastro de ');
+        add('span', null, ' tomou o território de ');
         add('strong', null, victimName);
       } else {
         add('strong', null, victimName);
@@ -551,7 +660,7 @@
       if (ev.c === 'edge') text = 'Você bateu na borda da arena.';
       else if (ev.c === 'self') text = 'Você cruzou o próprio rastro.';
       else if (ev.c === 'territory') text = killer ? killer.name + ' tomou todo o seu território.' : 'Seu território foi tomado.';
-      else text = killer ? killer.name + ' cruzou o seu rastro.' : 'Seu rastro foi cortado.';
+      else text = killer ? killer.name + ' cruzou o seu rastro e tomou o seu território.' : 'Seu rastro foi cortado e seu território foi tomado.';
       this.state.lastDeathReason = text;
       this.ui['death-reason'].textContent = text;
     }
@@ -916,6 +1025,12 @@
       this.ui['death-overlay'].hidden = true;
       this.ui['game-hint'].classList.remove('show');
       clearTimeout(this.hintTimeout);
+      this.state.combo = 0;
+      this.state.comboTimer = 0;
+      this.state.wasLeader = false;
+      this.updateComboUI();
+      clearTimeout(this.bannerTimeout);
+      if (this.ui['big-banner']) this.ui['big-banner'].classList.remove('show');
       this.state.lastDeathReason = 'Cuidado com os rastros.';
       this.ui['death-reason'].textContent = this.state.lastDeathReason;
     }
@@ -1128,6 +1243,14 @@
         }
       }
 
+      if (s.comboTimer > 0) {
+        s.comboTimer -= dt;
+        if (s.comboTimer <= 0 && s.combo > 0) {
+          s.combo = 0;
+          this.updateComboUI();
+        }
+      }
+
       if ((s.mode === 'offline' || s.mode === 'host') && s.world) {
         const offlinePaused = s.mode === 'offline' && s.modalOpen;
         if (!offlinePaused) {
@@ -1224,11 +1347,23 @@
       if (ev.t === 'capture') {
         if (ev.id === localId) {
           const p = this.getPlayer(localId);
-          if (p) this.renderer.spawnCapture(p, ev.cells);
-          this.audio.capture(ev.cells);
-          const xp = Math.max(5, Math.round((Number(ev.cells) || 0) * NP.XP_PER_CELL));
-          this.applyProgress({ xp, capture: true, cells: ev.cells, pct: ev.pct });
-          this.addGain('+' + xp + ' XP · ' + ev.cells + ' células', 'capture');
+          const cells = Math.max(0, Number(ev.cells) || 0);
+          if (p) this.renderer.spawnCapture(p, cells);
+          this.audio.capture(cells);
+          s.combo = s.comboTimer > 0 ? s.combo + 1 : 1;
+          s.comboTimer = 9;
+          const mult = 1 + Math.min(s.combo - 1, 8) * 0.25;
+          const xp = Math.max(5, Math.round(cells * NP.XP_PER_CELL * mult));
+          this.applyProgress({ xp, capture: true, cells: cells, pct: ev.pct });
+          const multTxt = mult > 1 ? ' (x' + (Math.round(mult * 100) / 100).toString().replace('.', ',') + ')' : '';
+          this.addGain('+' + xp + ' XP · ' + (ev.takeover ? cells + ' células tomadas' : cells + ' células') + multTxt, ev.takeover ? 'takeover' : 'capture');
+          this.updateComboUI();
+          if (ev.takeover) {
+            this.banner('TERRITÓRIO TOMADO!', 'takeover');
+            this.renderer.shakeScreen(10, 0.35);
+          } else if (s.combo === 3 || s.combo === 5 || s.combo === 8) {
+            this.banner('SEQUÊNCIA x' + s.combo + '!', 'combo');
+          }
           this.hideHint();
         }
         return;
@@ -1251,6 +1386,8 @@
           this.audio.kill();
           this.applyProgress({ xp: NP.XP_PER_KILL, kill: true });
           this.addGain('+' + NP.XP_PER_KILL + ' XP · eliminação', 'kill');
+          if (ev.c !== 'trail') this.banner('ELIMINADO!', 'kill');
+          this.renderer.shakeScreen(12, 0.4);
         } else {
           const me = this.getPlayer(localId);
           if (me && NP.dist2(me.x, me.y, ev.x, ev.y) < 480 * 480) this.audio.kill();
@@ -1580,6 +1717,19 @@
           list.appendChild(li);
         });
       }
+
+      let top = null;
+      for (let i = 0; i < players.length; i++) {
+        const q = players[i];
+        if (!q.alive) continue;
+        if (!top || q.cells > top.cells) top = q;
+      }
+      const isLeader = !!(top && top.id === localId && top.cells > 0 && me && me.alive);
+      if (isLeader && !this.state.wasLeader) {
+        this.banner('VOCÊ É O LÍDER!', 'leader');
+        this.audio.rankUp();
+      }
+      this.state.wasLeader = isLeader;
 
       this.syncDeathOverlay(me);
     }
