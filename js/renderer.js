@@ -1,0 +1,732 @@
+(function () {
+  'use strict';
+
+  const NP = window.NP;
+  const CELL = NP.CELL;
+  const COLS = NP.COLS;
+  const ROWS = NP.ROWS;
+  const WORLD = NP.WORLD;
+  const TAU = Math.PI * 2;
+
+  class Renderer {
+    constructor(canvas, miniCanvas) {
+      this.canvas = canvas;
+      // Opaque + low-latency context: the canvas is fully repainted every frame.
+      this.ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
+      this.mini = miniCanvas;
+      this.mctx = miniCanvas.getContext('2d');
+      this.lowFx = false;
+      this.dpr = 1;
+      this.w = 0;
+      this.h = 0;
+      this.zoom = 1;
+      this.cam = { x: WORLD / 2, y: WORLD / 2 };
+      this.camReady = false;
+      this.focusId = 1;
+      this.lastFocus = { x: WORLD / 2, y: WORLD / 2 };
+
+      this.gridCanvas = document.createElement('canvas');
+      this.gridCanvas.width = COLS;
+      this.gridCanvas.height = ROWS;
+      this.gctx = this.gridCanvas.getContext('2d');
+      this.miniGridCanvas = document.createElement('canvas');
+      this.miniGridCanvas.width = COLS;
+      this.miniGridCanvas.height = ROWS;
+      this.mgctx = this.miniGridCanvas.getContext('2d');
+
+      this.territoryVersion = -1;
+      this.miniVersion = -1;
+      this.ownerColors = new Map();
+      this.miniColors = new Map();
+
+      this.particles = [];
+      this.particleRng = NP.mulberry32(0x51f15e);
+      this.resize();
+    }
+
+    resize() {
+      this.w = window.innerWidth;
+      this.h = window.innerHeight;
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.canvas.width = Math.max(1, Math.round(this.w * this.dpr));
+      this.canvas.height = Math.max(1, Math.round(this.h * this.dpr));
+      // Keep a useful view of the arena on every screen shape.
+      const raw = Math.min(this.w / 1350, this.h / 1000);
+      this.zoom = NP.clamp(raw, 0.48, 1.04);
+    }
+
+    snapCamera() {
+      this.camReady = false;
+    }
+
+    resetForMatch(focusId) {
+      this.focusId = focusId;
+      this.camReady = false;
+      this.territoryVersion = -1;
+      this.miniVersion = -1;
+      this.particles.length = 0;
+    }
+
+    _updateColors(players) {
+      for (let i = 0; i < players.length; i++) {
+        const p = players[i];
+        const skin = NP.getSkin(p.skinId);
+        const rgb = NP.hexToRgb(skin.base);
+        this.ownerColors.set(p.id, {
+          fill: `rgba(${rgb.r},${rgb.g},${rgb.b},0.37)`,
+          mini: `rgba(${rgb.r},${rgb.g},${rgb.b},0.88)`,
+          base: skin.base,
+          glow: skin.glow || skin.base,
+          rgb,
+        });
+      }
+    }
+
+    _updateTerritoryCache(grid, version, players) {
+      if (version === this.territoryVersion) return;
+      this._updateColors(players);
+      const g = this.gctx;
+      g.clearRect(0, 0, COLS, ROWS);
+      for (let i = 0; i < NP.TOTAL; i++) {
+        const id = grid[i];
+        if (!id) continue;
+        const col = this.ownerColors.get(id);
+        if (!col) continue;
+        g.fillStyle = col.fill;
+        g.fillRect(i % COLS, (i / COLS) | 0, 1, 1);
+      }
+      this.territoryVersion = version;
+    }
+
+    _updateMiniCache(grid, version, players) {
+      if (version === this.miniVersion) return;
+      this._updateColors(players);
+      const g = this.mgctx;
+      g.clearRect(0, 0, COLS, ROWS);
+      for (let i = 0; i < NP.TOTAL; i++) {
+        const id = grid[i];
+        if (!id) continue;
+        const col = this.miniColors.get(id) || this.ownerColors.get(id);
+        if (!col) continue;
+        g.fillStyle = col.mini;
+        g.fillRect(i % COLS, (i / COLS) | 0, 1, 1);
+      }
+      this.miniVersion = version;
+    }
+
+    // -------------------------------------------------------------------------
+    // Particles
+    // -------------------------------------------------------------------------
+    _pushParticle(p) {
+      this.particles.push(p);
+      if (this.particles.length > 700) this.particles.splice(0, this.particles.length - 700);
+    }
+
+    burst(x, y, opts) {
+      const o = opts || {};
+      const count = o.count || 24;
+      const colors = o.colors || ['#ffffff', '#8be9ff'];
+      const speedMin = o.speedMin != null ? o.speedMin : 60;
+      const speedMax = o.speedMax != null ? o.speedMax : 320;
+      const lifeMin = o.lifeMin != null ? o.lifeMin : 0.45;
+      const lifeMax = o.lifeMax != null ? o.lifeMax : 0.95;
+      const sizeMin = o.sizeMin != null ? o.sizeMin : 1.8;
+      const sizeMax = o.sizeMax != null ? o.sizeMax : 4.4;
+      const confetti = o.confetti || 0;
+      const spread = o.spread != null ? o.spread : Math.PI * 2;
+      const baseAngle = o.angle != null ? o.angle : 0;
+      const rng = this.particleRng;
+
+      for (let i = 0; i < count; i++) {
+        const a = baseAngle + (rng() - 0.5) * spread;
+        const sp = speedMin + rng() * (speedMax - speedMin);
+        const life = lifeMin + rng() * (lifeMax - lifeMin);
+        this._pushParticle({
+          type: 'spark',
+          x, y,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp,
+          life, maxLife: life,
+          size: sizeMin + rng() * (sizeMax - sizeMin),
+          color: colors[Math.floor(rng() * colors.length)],
+          drag: 2.1 + rng() * 1.6,
+        });
+      }
+      for (let i = 0; i < confetti; i++) {
+        const a = rng() * TAU;
+        const sp = 50 + rng() * (speedMax * 0.65);
+        const life = 0.7 + rng() * 0.7;
+        this._pushParticle({
+          type: 'confetti',
+          x, y,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp - 70,
+          life, maxLife: life,
+          w: 4 + rng() * 5,
+          h: 2.2 + rng() * 3,
+          rot: rng() * TAU,
+          vr: (rng() - 0.5) * 14,
+          color: colors[Math.floor(rng() * colors.length)],
+          drag: 0.6,
+        });
+      }
+      if (o.ring) {
+        const rings = Array.isArray(o.ring) ? o.ring : [o.ring];
+        rings.forEach((r, idx) => {
+          this._pushParticle({
+            type: 'ring',
+            x, y,
+            r0: r.r0 || 10,
+            r1: r.r1 || 80,
+            life: r.life || 0.5,
+            maxLife: r.life || 0.5,
+            color: r.color || colors[0],
+            width: r.width || 3,
+            delay: idx * 0.06,
+          });
+        });
+      }
+    }
+
+    spawnCapture(p, size) {
+      const skin = NP.getSkin(p.skinId);
+      const cells = size || 0;
+      const count = Math.round(20 + Math.min(34, cells * 0.22));
+      this.burst(p.x, p.y, {
+        count,
+        confetti: 6,
+        colors: [skin.base, skin.accent, '#ffffff', '#ffe27a'],
+        speedMin: 50,
+        speedMax: 230 + Math.min(160, cells * 1.2),
+        sizeMin: 1.8,
+        sizeMax: 4.2,
+        ring: { r0: 18, r1: 72 + Math.min(70, cells * 0.35), life: 0.48, color: skin.accent, width: 3 },
+      });
+    }
+
+    spawnElimination(x, y, skinId) {
+      const skin = NP.getSkin(skinId);
+      this.burst(x, y, {
+        count: 44,
+        confetti: 16,
+        colors: [skin.base, skin.accent, '#ff5b6e', '#ffd166', '#ffffff'],
+        speedMin: 70,
+        speedMax: 390,
+        sizeMin: 2,
+        sizeMax: 5.2,
+        lifeMin: 0.5,
+        lifeMax: 1.1,
+        ring: [
+          { r0: 14, r1: 110, life: 0.5, color: '#ffffff', width: 4 },
+          { r0: 8, r1: 80, life: 0.64, color: skin.base, width: 3 },
+        ],
+      });
+    }
+
+    spawnRespawn(p) {
+      const skin = NP.getSkin(p.skinId);
+      this.burst(p.x, p.y, {
+        count: 16,
+        colors: [skin.base, skin.accent, '#ffffff'],
+        speedMin: 40,
+        speedMax: 150,
+        sizeMin: 1.5,
+        sizeMax: 3.4,
+        ring: { r0: 10, r1: 64, life: 0.55, color: skin.base, width: 3 },
+      });
+    }
+
+    spawnRankUp(p) {
+      this.burst(p.x, p.y, {
+        count: 46,
+        confetti: 26,
+        colors: ['#ffe27a', '#ffffff', '#ffb347', '#b9f3ff'],
+        speedMin: 70,
+        speedMax: 360,
+        lifeMin: 0.7,
+        lifeMax: 1.4,
+        ring: { r0: 16, r1: 130, life: 0.7, color: '#ffe27a', width: 4 },
+      });
+    }
+
+    _updateParticles(dt) {
+      const list = this.particles;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const p = list[i];
+        if (p.type === 'ring') {
+          if (p.delay > 0) { p.delay -= dt; continue; }
+          p.life -= dt;
+          if (p.life <= 0) list.splice(i, 1);
+          continue;
+        }
+        p.life -= dt;
+        if (p.life <= 0) { list.splice(i, 1); continue; }
+        const drag = Math.exp(-p.drag * dt);
+        p.vx *= drag;
+        p.vy *= drag;
+        if (p.type === 'confetti') p.vy += 230 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        if (p.rot != null) p.rot += p.vr * dt;
+      }
+    }
+
+    _drawParticles(ctx) {
+      const list = this.particles;
+      if (!list.length) return;
+      // Expanding rings
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (p.type !== 'ring' || p.delay > 0) continue;
+        const t = 1 - Math.max(0, p.life) / p.maxLife;
+        const ease = 1 - Math.pow(1 - t, 3);
+        const r = p.r0 + (p.r1 - p.r0) * ease;
+        ctx.globalAlpha = (1 - t) * 0.85;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = Math.max(0.8, p.width * (1 - t * 0.65));
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, TAU);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // Confetti
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (p.type !== 'confetti') continue;
+        const a = Math.min(1, p.life / p.maxLife * 1.6);
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+
+      // Glowing sparks
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (p.type !== 'spark') continue;
+        const t = p.life / p.maxLife;
+        ctx.globalAlpha = Math.min(1, t * 1.5);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(0.4, p.size * (0.35 + t * 0.65)), 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+
+    // -------------------------------------------------------------------------
+    // Main render
+    // -------------------------------------------------------------------------
+    render(frame) {
+      const ctx = this.ctx;
+      const w = this.w;
+      const h = this.h;
+      const zoom = this.zoom;
+      const grid = frame.grid;
+      const players = frame.players;
+      const localId = frame.localId;
+      const time = frame.time || 0;
+      const dt = frame.dt || 0;
+
+      this._updateTerritoryCache(grid, frame.gridVersion, players);
+      this._updateMiniCache(grid, frame.gridVersion, players);
+
+      // Camera follows the local token while alive; holds the last spot after death.
+      let me = null;
+      for (let i = 0; i < players.length; i++) {
+        if (players[i].id === this.focusId) { me = players[i]; break; }
+      }
+      if (me && me.alive) this.lastFocus = { x: me.x, y: me.y };
+      const targetX = this.lastFocus.x;
+      const targetY = this.lastFocus.y;
+      if (!this.camReady) {
+        this.cam.x = targetX;
+        this.cam.y = targetY;
+        this.camReady = true;
+      } else {
+        const k = 1 - Math.exp(-(dt || 0.016) * 8);
+        this.cam.x += (targetX - this.cam.x) * k;
+        this.cam.y += (targetY - this.cam.y) * k;
+      }
+      const halfW = w / (2 * zoom);
+      const halfH = h / (2 * zoom);
+      if (halfW * 2 >= WORLD) this.cam.x = WORLD / 2;
+      else this.cam.x = NP.clamp(this.cam.x, halfW, WORLD - halfW);
+      if (halfH * 2 >= WORLD) this.cam.y = WORLD / 2;
+      else this.cam.y = NP.clamp(this.cam.y, halfH, WORLD - halfH);
+
+      if (!frame.paused) this._updateParticles(dt);
+
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#04060e';
+      ctx.fillRect(0, 0, w, h);
+
+      // ---- World space ----
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-this.cam.x, -this.cam.y);
+
+      const viewX0 = this.cam.x - halfW;
+      const viewY0 = this.cam.y - halfH;
+      const viewX1 = this.cam.x + halfW;
+      const viewY1 = this.cam.y + halfH;
+
+      // Arena floor
+      if (this.lowFx) {
+        ctx.fillStyle = '#0a1128';
+        ctx.fillRect(0, 0, WORLD, WORLD);
+      } else {
+        const floor = ctx.createRadialGradient(WORLD * 0.5, WORLD * 0.45, 80, WORLD * 0.5, WORLD * 0.5, WORLD * 0.72);
+        floor.addColorStop(0, '#101a3c');
+        floor.addColorStop(0.55, '#0a1128');
+        floor.addColorStop(1, '#070b1a');
+        ctx.fillStyle = floor;
+        ctx.fillRect(0, 0, WORLD, WORLD);
+      }
+
+      // Grid lines (fine + major)
+      ctx.lineWidth = 1 / zoom;
+      const startX = Math.max(0, viewX0);
+      const endX = Math.min(WORLD, viewX1);
+      const startY = Math.max(0, viewY0);
+      const endY = Math.min(WORLD, viewY1);
+      ctx.strokeStyle = 'rgba(125,165,255,0.045)';
+      ctx.beginPath();
+      for (let gx = Math.floor(startX / CELL) * CELL; gx <= endX; gx += CELL) {
+        ctx.moveTo(gx, startY);
+        ctx.lineTo(gx, endY);
+      }
+      for (let gy = Math.floor(startY / CELL) * CELL; gy <= endY; gy += CELL) {
+        ctx.moveTo(startX, gy);
+        ctx.lineTo(endX, gy);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(130,175,255,0.085)';
+      ctx.beginPath();
+      const major = CELL * 8;
+      for (let gx = Math.floor(startX / major) * major; gx <= endX; gx += major) {
+        ctx.moveTo(gx, startY);
+        ctx.lineTo(gx, endY);
+      }
+      for (let gy = Math.floor(startY / major) * major; gy <= endY; gy += major) {
+        ctx.moveTo(startX, gy);
+        ctx.lineTo(endX, gy);
+      }
+      ctx.stroke();
+
+      // Territory fills
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this.gridCanvas, 0, 0, COLS, ROWS, 0, 0, WORLD, WORLD);
+      ctx.imageSmoothingEnabled = true;
+
+      // Territory borders, batched per owner
+      this._drawTerritoryBorders(ctx, grid, viewX0, viewY0, viewX1, viewY1, zoom);
+
+      // Trails
+      for (let i = 0; i < players.length; i++) {
+        const p = players[i];
+        if (!p.alive || !p.poly || !p.poly.length) continue;
+        const skin = NP.getSkin(p.skinId);
+        ctx.globalAlpha = (p.trailCells && p.trailCells.length) || p.trailing ? 1 : 0.85;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p.poly[0].x, p.poly[0].y);
+        for (let j = 1; j < p.poly.length; j++) ctx.lineTo(p.poly[j].x, p.poly[j].y);
+        ctx.lineTo(p.x, p.y);
+        ctx.strokeStyle = NP.rgba(skin.glow || skin.base, 0.26);
+        ctx.lineWidth = 19;
+        ctx.stroke();
+        ctx.strokeStyle = skin.base;
+        ctx.lineWidth = 9;
+        ctx.stroke();
+        ctx.strokeStyle = NP.rgba(skin.accent, 0.8);
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // Players
+      const ordered = players.slice().sort((a, b) => (a.id === localId ? 1 : 0) - (b.id === localId ? 1 : 0));
+      for (let i = 0; i < ordered.length; i++) {
+        const p = ordered[i];
+        if (!p.alive) continue;
+        const skin = NP.getSkin(p.skinId);
+        // soft shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.36)';
+        ctx.beginPath();
+        ctx.ellipse(p.x + 2, p.y + 7, 19, 11, 0, 0, TAU);
+        ctx.fill();
+        // shield ring
+        if (p.shield > 0) {
+          const pulse = 0.5 + 0.5 * Math.sin(time * 10 + p.id);
+          ctx.strokeStyle = NP.rgba(skin.accent, 0.25 + 0.35 * pulse);
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 24 + pulse * 3, 0, TAU);
+          ctx.stroke();
+        }
+        NP.drawSkin(ctx, skin, p.x, p.y, NP.PLAYER_RADIUS, p.angle, time, { glow: 0.62, facing: true });
+        if (p.id === localId) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 21, 0, TAU);
+          ctx.stroke();
+          ctx.strokeStyle = NP.rgba(skin.glow || skin.base, 0.4);
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 24.5, 0, TAU);
+          ctx.stroke();
+        }
+      }
+
+      // Particles
+      this._drawParticles(ctx);
+
+      // Arena danger border
+      ctx.save();
+      if (!this.lowFx) {
+        ctx.shadowColor = '#ff4fd8';
+        ctx.shadowBlur = 26;
+      }
+      ctx.strokeStyle = 'rgba(255,79,216,0.9)';
+      ctx.lineWidth = this.lowFx ? 10 : 6;
+      ctx.strokeRect(0, 0, WORLD, WORLD);
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(110,230,255,0.7)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(4, 4, WORLD - 8, WORLD - 8);
+      ctx.restore();
+
+      ctx.restore();
+
+      // ---- Screen-space labels ----
+      this._drawLabels(ctx, ordered, localId, zoom, w, h);
+
+      // Corner vignette
+      if (!this.lowFx) {
+        const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.36, w / 2, h / 2, Math.max(w, h) * 0.74);
+        vig.addColorStop(0, 'rgba(0,0,0,0)');
+        vig.addColorStop(1, 'rgba(0,0,0,0.42)');
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      this._drawMinimap(grid, players, localId, zoom, time);
+    }
+
+    _drawTerritoryBorders(ctx, grid, x0, y0, x1, y1, zoom) {
+      const c0 = Math.max(0, Math.floor(x0 / CELL) - 1);
+      const c1 = Math.min(COLS - 1, Math.floor(x1 / CELL) + 1);
+      const r0 = Math.max(0, Math.floor(y0 / CELL) - 1);
+      const r1 = Math.min(ROWS - 1, Math.floor(y1 / CELL) + 1);
+      if (c1 < c0 || r1 < r0) return;
+      const paths = new Map();
+      const getPath = (id) => {
+        let path = paths.get(id);
+        if (!path) {
+          path = new Path2D();
+          paths.set(id, path);
+        }
+        return path;
+      };
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const idx = r * COLS + c;
+          const id = grid[idx];
+          if (!id) continue;
+          const x = c * CELL;
+          const y = r * CELL;
+          let path = null;
+          if (c === 0 || grid[idx - 1] !== id) {
+            path = path || getPath(id);
+            path.moveTo(x, y);
+            path.lineTo(x, y + CELL);
+          }
+          if (c === COLS - 1 || grid[idx + 1] !== id) {
+            path = path || getPath(id);
+            path.moveTo(x + CELL, y);
+            path.lineTo(x + CELL, y + CELL);
+          }
+          if (r === 0 || grid[idx - COLS] !== id) {
+            path = path || getPath(id);
+            path.moveTo(x, y);
+            path.lineTo(x + CELL, y);
+          }
+          if (r === ROWS - 1 || grid[idx + COLS] !== id) {
+            path = path || getPath(id);
+            path.moveTo(x, y + CELL);
+            path.lineTo(x + CELL, y + CELL);
+          }
+        }
+      }
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      paths.forEach((path, id) => {
+        const col = this.ownerColors.get(id);
+        if (!col) return;
+        ctx.strokeStyle = NP.rgba(col.base, 0.24);
+        ctx.lineWidth = Math.max(5, 6.2 / zoom);
+        ctx.stroke(path);
+        ctx.strokeStyle = col.base;
+        ctx.lineWidth = Math.max(2.2, 2.5 / zoom);
+        ctx.stroke(path);
+      });
+    }
+
+    _drawLabels(ctx, players, localId, zoom, w, h) {
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      for (let i = 0; i < players.length; i++) {
+        const p = players[i];
+        if (!p.alive) continue;
+        const sx = (p.x - this.cam.x) * zoom + w / 2;
+        const sy = (p.y - this.cam.y) * zoom + h / 2;
+        if (sx < -120 || sx > w + 120 || sy < -40 || sy > h + 60) continue;
+        const elite = p.id === localId;
+        const rank = NP.RANKS[NP.clamp(p.rankIndex || 0, 0, NP.RANKS.length - 1)];
+        ctx.font = elite ? '800 12px "Segoe UI", system-ui, sans-serif' : '700 11.5px "Segoe UI", system-ui, sans-serif';
+        const label = p.name;
+        const tw = ctx.measureText(label).width;
+        const total = tw + 18;
+        const baseX = sx - total / 2;
+        const labelY = sy - 31 - Math.min(10, NP.PLAYER_RADIUS * zoom * 0.25);
+
+        // rank chip
+        const bx = baseX + 7.5;
+        const bg = ctx.createLinearGradient(bx - 7, labelY - 7, bx + 7, labelY + 7);
+        bg.addColorStop(0, rank.color);
+        bg.addColorStop(1, rank.color2);
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(bx, labelY, 7.5, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = elite ? 'rgba(255,255,255,0.9)' : 'rgba(4,6,15,0.7)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = '#0b0d18';
+        ctx.font = '900 6.5px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(rank.short, bx, labelY + 0.5);
+
+        // name
+        ctx.textAlign = 'left';
+        ctx.font = elite ? '800 12px "Segoe UI", system-ui, sans-serif' : '700 11.5px "Segoe UI", system-ui, sans-serif';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 3.6;
+        ctx.strokeStyle = 'rgba(3,5,12,0.92)';
+        ctx.strokeText(label, baseX + 18, labelY);
+        ctx.fillStyle = elite ? '#ffffff' : 'rgba(236,242,255,0.95)';
+        ctx.fillText(label, baseX + 18, labelY);
+      }
+    }
+
+    _drawMinimap(grid, players, localId, zoom, time) {
+      const canvas = this.mini;
+      if (!canvas) return;
+      const cssW = canvas.clientWidth || 150;
+      const cssH = canvas.clientHeight || cssW;
+      const size = Math.min(cssW, cssH);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const px = Math.max(1, Math.round(size * dpr));
+      if (canvas.width !== px || canvas.height !== px) {
+        canvas.width = px;
+        canvas.height = px;
+      }
+      const m = this.mctx;
+      m.setTransform(dpr, 0, 0, dpr, 0, 0);
+      m.clearRect(0, 0, size, size);
+
+      const bg = m.createLinearGradient(0, 0, size, size);
+      bg.addColorStop(0, '#0c1430');
+      bg.addColorStop(1, '#070a18');
+      m.fillStyle = bg;
+      m.fillRect(0, 0, size, size);
+
+      // faint grid
+      m.strokeStyle = 'rgba(140,170,255,0.09)';
+      m.lineWidth = 1;
+      m.beginPath();
+      for (let i = 1; i < 4; i++) {
+        const pos = (i / 4) * size;
+        m.moveTo(pos, 0);
+        m.lineTo(pos, size);
+        m.moveTo(0, pos);
+        m.lineTo(size, pos);
+      }
+      m.stroke();
+
+      m.imageSmoothingEnabled = true;
+      m.drawImage(this.miniGridCanvas, 0, 0, COLS, ROWS, 0, 0, size, size);
+
+      // trails
+      m.lineCap = 'round';
+      m.lineJoin = 'round';
+      for (let i = 0; i < players.length; i++) {
+        const p = players[i];
+        if (!p.alive || !p.poly || !p.poly.length) continue;
+        const skin = NP.getSkin(p.skinId);
+        const k = size / WORLD;
+        m.strokeStyle = skin.accent;
+        m.globalAlpha = 0.9;
+        m.lineWidth = 1.2;
+        m.beginPath();
+        m.moveTo(p.poly[0].x * k, p.poly[0].y * k);
+        for (let j = 1; j < p.poly.length; j++) m.lineTo(p.poly[j].x * k, p.poly[j].y * k);
+        m.lineTo(p.x * k, p.y * k);
+        m.stroke();
+      }
+      m.globalAlpha = 1;
+
+      // camera viewport
+      const k = size / WORLD;
+      const vx0 = NP.clamp((this.cam.x - this.w / (2 * zoom)) * k, 0, size);
+      const vy0 = NP.clamp((this.cam.y - this.h / (2 * zoom)) * k, 0, size);
+      const vx1 = NP.clamp((this.cam.x + this.w / (2 * zoom)) * k, 0, size);
+      const vy1 = NP.clamp((this.cam.y + this.h / (2 * zoom)) * k, 0, size);
+      m.strokeStyle = 'rgba(255,255,255,0.55)';
+      m.lineWidth = 1;
+      m.strokeRect(vx0 + 0.5, vy0 + 0.5, Math.max(1, vx1 - vx0 - 1), Math.max(1, vy1 - vy0 - 1));
+
+      // players
+      for (let i = 0; i < players.length; i++) {
+        const p = players[i];
+        if (!p.alive) continue;
+        const skin = NP.getSkin(p.skinId);
+        const x = NP.clamp(p.x * k, 3, size - 3);
+        const y = NP.clamp(p.y * k, 3, size - 3);
+        const isLocal = p.id === localId;
+        if (isLocal) {
+          const pulse = 5.5 + Math.sin(time * 6) * 1.2;
+          m.strokeStyle = 'rgba(255,255,255,0.9)';
+          m.lineWidth = 1.6;
+          m.beginPath();
+          m.arc(x, y, pulse, 0, TAU);
+          m.stroke();
+        }
+        m.fillStyle = skin.base;
+        m.beginPath();
+        m.arc(x, y, isLocal ? 3.6 : 2.8, 0, TAU);
+        m.fill();
+        m.strokeStyle = 'rgba(4,7,18,0.85)';
+        m.lineWidth = 1;
+        m.stroke();
+      }
+    }
+  }
+
+  NP.Renderer = Renderer;
+})();

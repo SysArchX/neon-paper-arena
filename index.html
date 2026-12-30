@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#070a18">
+  <meta name="description" content="Neon Paper — jogo de conquista de território inspirado em Paper.io, com bots offline, multiplayer por código e skins desbloqueáveis.">
+  <title>Neon Paper — Arena de Territórios</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/config.js" defer></script>
+  <script src="js/audio.js" defer></script>
+  <script src="js/skins.js" defer></script>
+  <script src="js/world.js" defer></script>
+  <script src="js/renderer.js" defer></script>
+  <script src="js/net.js" defer></script>
+  <script src="js/app.js" defer></script>
+</head>
+<body data-screen="menu">
+  <div id="bg-decor" aria-hidden="true">
+    <span class="bg-blob blob-a"></span>
+    <span class="bg-blob blob-b"></span>
+    <span class="bg-blob blob-c"></span>
+    <span class="bg-grid"></span>
+  </div>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN MENU                                                             -->
+  <!-- ===================================================================== -->
+  <main id="screen-menu" class="screen active" aria-label="Menu principal">
+    <div class="menu-shell">
+      <header class="menu-header">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="brand-text">
+              <h1>NEON <em>PAPER</em></h1>
+              <p>Arena de territórios</p>
+          </div>
+        </div>
+        <button id="sound-toggle" class="pill-btn" type="button" aria-pressed="true">♪ Som ligado</button>
+      </header>
+
+      <section class="menu-grid">
+        <!-- Play panel -->
+        <div class="panel play-panel">
+          <div class="panel-heading">
+            <span class="eyebrow">PRONTO PARA DOMINAR?</span>
+            <h2>Entre na arena</h2>
+          </div>
+
+          <label class="field-label" for="player-name">Seu apelido</label>
+          <input id="player-name" class="text-input" type="text" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Digite seu nome">
+
+          <button id="btn-offline" class="btn btn-primary btn-hero" type="button">
+            <span class="btn-icon" aria-hidden="true">▶</span>
+            <span class="btn-text">
+              <strong>Jogar Offline</strong>
+              <small>Partida instantânea contra 8 bots</small>
+            </span>
+          </button>
+
+          <div class="multi-grid">
+            <div class="multi-card">
+              <h3><span class="step-dot">1</span> Criar sala</h3>
+              <p>Gere um código e chame seus amigos.</p>
+              <button id="btn-create-room" class="btn btn-secondary" type="button">Criar sala</button>
+            </div>
+            <div class="multi-card">
+              <h3><span class="step-dot">2</span> Entrar na sala</h3>
+              <p>Digite o código de 4 caracteres.</p>
+              <div class="join-row">
+                <input id="room-code-input" class="text-input code-input" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="A7X2" aria-label="Código da sala">
+                <button id="btn-join-room" class="btn btn-secondary" type="button">Entrar</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="how" aria-label="Como jogar">
+            <div class="how-item">
+              <span>1</span>
+              <p>Saia da sua área e deixe um <strong>rastro neon</strong>.</p>
+            </div>
+            <div class="how-item">
+              <span>2</span>
+              <p>Volte ao seu território para <strong>fechar o loop</strong> e capturar a área.</p>
+            </div>
+            <div class="how-item">
+              <span>3</span>
+              <p>Cruze o rastro de um oponente para <strong>eliminá-lo</strong>. Não cruze o seu.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Profile + skins -->
+        <aside class="panel profile-panel" aria-label="Perfil e skins">
+          <div class="profile-head">
+            <div class="avatar-wrap">
+              <canvas id="profile-avatar" class="avatar-canvas" width="168" height="168" aria-hidden="true"></canvas>
+            </div>
+            <div class="profile-id">
+              <span class="eyebrow">SEU PERFIL</span>
+              <div class="profile-name-row">
+                <strong id="profile-name">Jogador</strong>
+                <span id="profile-rank-badge" class="rank-badge">BR</span>
+              </div>
+              <div class="profile-rank-line">
+                <span id="profile-rank-name">Bronze</span>
+                <span id="profile-xp-total">0 XP</span>
+              </div>
+              <div class="xp-track" role="progressbar" aria-label="Progresso de XP" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <i id="profile-xp-fill"></i>
+              </div>
+              <small id="profile-xp-next">300 XP para Prata</small>
+            </div>
+          </div>
+
+          <div class="stats-row">
+            <div class="stat"><span id="stat-best-pct">0,0%</span><small>Melhor mapa</small></div>
+            <div class="stat"><span id="stat-kills">0</span><small>Eliminações</small></div>
+            <div class="stat"><span id="stat-loops">0</span><small>Loops</small></div>
+          </div>
+
+          <div class="skins-head">
+            <h3>Skins</h3>
+            <span id="skins-count" class="skins-count">3/17</span>
+          </div>
+          <div id="skin-grid" class="skin-grid" role="listbox" aria-label="Skins"></div>
+          <div id="skin-detail" class="skin-detail" aria-live="polite"></div>
+        </aside>
+      </section>
+
+      <footer class="menu-footer">
+        <span>100% no navegador</span>
+        <span>Progresso salvo neste dispositivo</span>
+        <span>Offline sem internet</span>
+      </footer>
+    </div>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- LOBBY                                                                 -->
+  <!-- ===================================================================== -->
+  <section id="screen-lobby" class="screen overlay-screen" aria-label="Sala multiplayer">
+    <div class="lobby-card panel">
+      <div class="lobby-top">
+        <button id="btn-lobby-back" class="icon-btn" type="button" aria-label="Voltar ao menu">←</button>
+        <span class="eyebrow">SALA MULTIPLAYER</span>
+        <span id="lobby-role" class="role-pill">ANFITRIÃO</span>
+      </div>
+
+      <p class="lobby-lead">Compartilhe este código com seus amigos:</p>
+      <div class="room-code-row">
+        <div id="lobby-code" class="room-code" aria-label="Código da sala">----</div>
+        <button id="btn-copy-code" class="btn btn-secondary btn-copy" type="button">Copiar código</button>
+      </div>
+
+      <div class="lobby-status">
+        <span class="pulse-dot" aria-hidden="true"></span>
+        <span id="lobby-status-text">Aguardando jogadores...</span>
+        <span id="lobby-count" class="lobby-count">1/8</span>
+      </div>
+
+      <ul id="lobby-players" class="lobby-players" aria-label="Jogadores na sala"></ul>
+
+      <div class="lobby-actions">
+        <button id="btn-start-match" class="btn btn-primary btn-start" type="button">Iniciar partida</button>
+        <div id="lobby-waiting" class="lobby-waiting" hidden><span class="spinner" aria-hidden="true"></span> Aguardando o anfitrião iniciar a partida...</div>
+        <button id="btn-leave-lobby" class="btn btn-ghost" type="button">Sair da sala</button>
+      </div>
+      <p class="lobby-hint">A conexão é direta entre os jogadores (P2P). Para jogar com amigos em redes diferentes, todos precisam de internet.</p>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- GAME                                                                  -->
+  <!-- ===================================================================== -->
+  <section id="screen-game" class="screen" aria-label="Partida">
+    <canvas id="game-canvas" aria-label="Arena do jogo"></canvas>
+
+    <div id="hud">
+      <div id="hud-left" class="hud-left">
+        <div class="hud-player">
+          <span id="hud-rank-badge" class="rank-badge big">BR</span>
+          <div class="hud-player-text">
+            <div class="hud-player-line">
+              <strong id="hud-name">Jogador</strong>
+              <span id="hud-rank-name">Bronze</span>
+            </div>
+            <div class="hud-player-stats">
+              <span id="hud-pct">0,0% do mapa</span>
+              <span class="hud-sep">•</span>
+              <span id="hud-kills">0 eliminações</span>
+            </div>
+            <div class="xp-track slim"><i id="hud-xp-fill"></i></div>
+          </div>
+        </div>
+        <div id="mode-pill" class="mode-pill">OFFLINE · 8 BOTS</div>
+      </div>
+
+      <div id="hud-center" class="hud-center">
+        <div class="leaderboard" aria-label="Placar ao vivo">
+          <div class="leaderboard-head"><span class="live-dot" aria-hidden="true"></span> PLACAR AO VIVO <span class="lb-unit">% do mapa</span></div>
+          <ol id="leaderboard-list" class="leaderboard-list"></ol>
+        </div>
+      </div>
+
+      <div id="hud-right" class="hud-right">
+        <div class="minimap-wrap">
+          <span class="minimap-label">MAPA</span>
+          <canvas id="minimap-canvas" aria-label="Minimapa"></canvas>
+        </div>
+        <button id="btn-mute" class="round-btn" type="button" aria-label="Desligar som" title="Som">♪</button>
+        <button id="btn-exit" class="round-btn" type="button" aria-label="Pausa e sair" title="Pausa / Sair (Esc)">✕</button>
+      </div>
+
+      <div id="kill-feed" class="kill-feed" aria-live="polite"></div>
+      <div id="gain-feed" class="gain-feed" aria-live="polite"></div>
+      <div id="game-hint" class="game-hint"></div>
+
+      <div id="death-overlay" class="death-overlay" hidden>
+        <div class="death-card">
+          <div class="death-icon" aria-hidden="true">✕</div>
+          <h2>Você foi eliminado</h2>
+          <p id="death-reason">Cuidado com os rastros.</p>
+          <div class="death-respawn"><span class="spinner" aria-hidden="true"></span> Renascendo em <strong id="death-countdown">2,4s</strong></div>
+        </div>
+      </div>
+
+      <div id="joystick" class="joystick" aria-hidden="true">
+        <div id="joystick-base" class="joystick-base"><div id="joystick-knob" class="joystick-knob"></div></div>
+      </div>
+    </div>
+
+    <div id="modal-pause" class="modal" hidden>
+      <div class="pause-card panel" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+        <span class="eyebrow" id="pause-eyebrow">PAUSA</span>
+        <h2 id="pause-title">Partida pausada</h2>
+        <p id="pause-text">Respire fundo. O jogo continua quando você voltar.</p>
+        <button id="btn-resume" class="btn btn-primary" type="button">Continuar</button>
+        <button id="btn-quit" class="btn btn-ghost" type="button">Sair para o menu</button>
+      </div>
+    </div>
+  </section>
+
+  <noscript>
+    <div class="noscript">Ative o JavaScript para jogar o Neon Paper.</div>
+  </noscript>
+</body>
+</html>

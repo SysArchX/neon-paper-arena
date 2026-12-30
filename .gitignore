@@ -1,0 +1,17 @@
+# Android build output and machine-specific files
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore
+*.iml
+
+# Local release artifacts (the APK is attached to GitHub Releases)
+dist/
+
+# System / editor
+.DS_Store
+Thumbs.db
