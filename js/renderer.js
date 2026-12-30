@@ -48,6 +48,8 @@
 
       this.territoryVersion = -1;
       this.miniVersion = -1;
+      this.contourVersion = -1;
+      this.territoryContours = null;
       this.ownerColors = new Map();
       this.miniColors = new Map();
 
@@ -157,6 +159,92 @@
       return dx * dx + dy * dy > r * r;
     }
 
+    _updateContours(grid, version) {
+      if (version === this.contourVersion) return;
+      this.contourVersion = version;
+      const contours = new Map();
+      const ids = new Set();
+      for (let i = 0; i < NP.TOTAL; i++) {
+        const id = grid[i];
+        if (id) ids.add(id);
+      }
+      ids.forEach((id) => {
+        const col = this.ownerColors.get(id);
+        if (!col) return;
+        const loops = this._extractContours(grid, id);
+        const smoothed = loops.map((loop) => this._chaikin(loop, 3));
+        contours.set(id, { loops: smoothed, color: col });
+      });
+      this.territoryContours = contours;
+    }
+
+    _extractContours(grid, id) {
+      const segs = [];
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const idx = r * COLS + c;
+          if (grid[idx] !== id) continue;
+          // top
+          if (r === 0 || grid[idx - COLS] !== id) segs.push({ x0: c, y0: r, x1: c + 1, y1: r });
+          // right
+          if (c === COLS - 1 || grid[idx + 1] !== id) segs.push({ x0: c + 1, y0: r, x1: c + 1, y1: r + 1 });
+          // bottom
+          if (r === ROWS - 1 || grid[idx + COLS] !== id) segs.push({ x0: c + 1, y0: r + 1, x1: c, y1: r + 1 });
+          // left
+          if (c === 0 || grid[idx - 1] !== id) segs.push({ x0: c, y0: r + 1, x1: c, y1: r });
+        }
+      }
+      // Link segments into closed loops by matching endpoints.
+      const key = (x, y) => x + ',' + y;
+      const byStart = new Map();
+      segs.forEach((s, i) => {
+        const k = key(s.x0, s.y0);
+        if (!byStart.has(k)) byStart.set(k, []);
+        byStart.get(k).push(i);
+      });
+      const used = new Array(segs.length).fill(false);
+      const loops = [];
+      for (let i = 0; i < segs.length; i++) {
+        if (used[i]) continue;
+        const loop = [];
+        let cur = i;
+        let guard = 0;
+        while (!used[cur] && guard < segs.length + 5) {
+          used[cur] = true;
+          const s = segs[cur];
+          loop.push({ x: s.x0, y: s.y0 });
+          const nk = key(s.x1, s.y1);
+          const candidates = byStart.get(nk) || [];
+          let next = -1;
+          for (let j = 0; j < candidates.length; j++) {
+            if (!used[candidates[j]]) { next = candidates[j]; break; }
+          }
+          if (next === -1) break;
+          cur = next;
+          guard++;
+        }
+        if (loop.length >= 3) loops.push(loop);
+      }
+      return loops;
+    }
+
+    _chaikin(pts, iterations) {
+      let p = pts.slice();
+      for (let it = 0; it < iterations; it++) {
+        const n = p.length;
+        if (n < 3) return p;
+        const out = [];
+        for (let i = 0; i < n; i++) {
+          const a = p[i];
+          const b = p[(i + 1) % n];
+          out.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 });
+          out.push({ x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 });
+        }
+        p = out;
+      }
+      return p;
+    }
+
     shakeScreen(amp, time) {
       this.shakeAmp = Math.max(this.shakeAmp, amp || 8);
       this.shakeT = Math.max(this.shakeT, time || 0.35);
@@ -185,6 +273,8 @@
       this.camReady = false;
       this.territoryVersion = -1;
       this.miniVersion = -1;
+      this.contourVersion = -1;
+      this.territoryContours = null;
       this.particles.length = 0;
     }
 
@@ -475,10 +565,13 @@
         this.waterCanvas = this._buildWaterCanvas(this.mapName);
         this.territoryVersion = -1;
         this.miniVersion = -1;
+        this.contourVersion = -1;
+        this.territoryContours = null;
       }
 
       this._updateTerritoryCache(grid, frame.gridVersion, players);
       this._updateMiniCache(grid, frame.gridVersion, players);
+      this._updateContours(grid, frame.gridVersion);
 
       // Camera follows the local token while alive; holds the last spot after death.
       let me = null;
@@ -584,12 +677,44 @@
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(this.waterCanvas, 0, 0, COLS * 2, ROWS * 2, 0, 0, WORLD, WORLD);
 
-      // Territory fills: smooth upscale so the arena never looks like pixel art.
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.filter = 'blur(0.4px)';
-      ctx.drawImage(this.gridCanvas, 0, 0, COLS * 2, ROWS * 2, 0, 0, WORLD, WORLD);
-      ctx.filter = 'none';
+      // Territory fills: vectorized from the cell grid and smoothed so the area
+      // follows the curves of the trails instead of looking like square blocks.
+      if (this.territoryContours) {
+        this.territoryContours.forEach((data) => {
+          ctx.fillStyle = data.color.fill;
+          ctx.beginPath();
+          data.loops.forEach((loop) => {
+            if (loop.length < 3) return;
+            ctx.moveTo(loop[0].x * CELL, loop[0].y * CELL);
+            for (let i = 1; i < loop.length; i++) ctx.lineTo(loop[i].x * CELL, loop[i].y * CELL);
+            ctx.closePath();
+          });
+          ctx.fill();
+          // Soft outline so each territory reads clearly.
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = 'rgba(6,9,24,0.45)';
+          ctx.lineWidth = Math.max(4, 5 / zoom);
+          data.loops.forEach((loop) => {
+            if (loop.length < 3) return;
+            ctx.beginPath();
+            ctx.moveTo(loop[0].x * CELL, loop[0].y * CELL);
+            for (let i = 1; i < loop.length; i++) ctx.lineTo(loop[i].x * CELL, loop[i].y * CELL);
+            ctx.closePath();
+            ctx.stroke();
+          });
+          ctx.strokeStyle = NP.rgba(data.color.base, 0.55);
+          ctx.lineWidth = Math.max(1.6, 2.2 / zoom);
+          data.loops.forEach((loop) => {
+            if (loop.length < 3) return;
+            ctx.beginPath();
+            ctx.moveTo(loop[0].x * CELL, loop[0].y * CELL);
+            for (let i = 1; i < loop.length; i++) ctx.lineTo(loop[i].x * CELL, loop[i].y * CELL);
+            ctx.closePath();
+            ctx.stroke();
+          });
+        });
+      }
 
       // Territory borders, batched per owner
       this._drawTerritoryBorders(ctx, grid, viewX0, viewY0, viewX1, viewY1, zoom);
