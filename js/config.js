@@ -6,9 +6,9 @@
   // ---------------------------------------------------------------------------
   // World / gameplay constants
   // ---------------------------------------------------------------------------
-  NP.CELL = 28;
-  NP.COLS = 96;
-  NP.ROWS = 96;
+  NP.CELL = 7;
+  NP.COLS = 384;
+  NP.ROWS = 384;
   NP.WORLD = NP.CELL * NP.COLS; // 2688 x 2688 world units
   NP.TOTAL = NP.COLS * NP.ROWS;
   NP.PLAYER_RADIUS = 15;
@@ -16,14 +16,14 @@
   NP.BOT_SPEED = 170;
   NP.TURN_RATE = 7.4;
   NP.BOT_TURN_RATE = 6.2;
-  NP.BASE_RADIUS = 2; // 5 x 5 starting base
-  NP.MIN_TRAIL_CELLS = 6;
-  NP.MIN_ENCLOSED_CELLS = 3;
+  NP.BASE_RADIUS = 10; // ~21 x 21 starting base (mesmo tamanho em unidades)
+  NP.MIN_TRAIL_CELLS = 24;
+  NP.MIN_ENCLOSED_CELLS = 12;
   NP.RESPAWN_TIME = 2.4;
   NP.SPAWN_SHIELD = 1.8;
   NP.BOT_COUNT = 8;
   NP.ROOM_SIZE = 8;
-  NP.XP_PER_CELL = 0.7;
+  NP.XP_PER_CELL = 0.044;
   NP.XP_PER_KILL = 60;
   NP.BOT_NAMES = [
     'Bot Luna', 'Bot Trovão', 'Bot Nina', 'Bot Zeca',
