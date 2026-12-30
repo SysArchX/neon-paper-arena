@@ -36,9 +36,10 @@
       this.focusId = 1;
       this.lastFocus = { x: WORLD / 2, y: WORLD / 2 };
 
+      // Supersampled territory bitmap: smoother edges when scaled up to the arena.
       this.gridCanvas = document.createElement('canvas');
-      this.gridCanvas.width = COLS;
-      this.gridCanvas.height = ROWS;
+      this.gridCanvas.width = COLS * 2;
+      this.gridCanvas.height = ROWS * 2;
       this.gctx = this.gridCanvas.getContext('2d');
       this.miniGridCanvas = document.createElement('canvas');
       this.miniGridCanvas.width = COLS;
@@ -56,8 +57,10 @@
       this.shakeAmp = 0;
       this.shakeX = 0;
       this.shakeY = 0;
+      this.mapName = 'circle';
       this.floorCanvas = this._buildFloor();
       this.wallPattern = this.ctx.createPattern(this._buildWallTile(), 'repeat');
+      this.waterCanvas = this._buildWaterCanvas(this.mapName);
       this.resize();
     }
 
@@ -106,6 +109,52 @@
         g.stroke();
       }
       return c;
+    }
+
+    _isBlocked(col, row) {
+      if (this.mapName !== 'circle') return false;
+      const cx = (COLS - 1) / 2;
+      const cy = (ROWS - 1) / 2;
+      const r = Math.min(COLS, ROWS) / 2 - 1.5;
+      const dx = col - cx;
+      const dy = row - cy;
+      return dx * dx + dy * dy > r * r;
+    }
+
+    _buildWaterCanvas(mapName) {
+      const size = COLS * 2;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const g = c.getContext('2d');
+      g.fillStyle = '#0a2a5a';
+      g.fillRect(0, 0, size, size);
+      // subtle water gradient
+      const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+      grad.addColorStop(0, 'rgba(30,90,180,0.0)');
+      grad.addColorStop(1, 'rgba(0,20,60,0.35)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, size, size);
+      // mark non-blocked (playable) cells transparent so floor shows through
+      g.globalCompositeOperation = 'destination-out';
+      for (let row = 0; row < ROWS; row++) {
+        for (let col = 0; col < COLS; col++) {
+          if (this._isBlockedForMap(mapName, col, row)) continue;
+          g.fillRect(col * 2, row * 2, 2, 2);
+        }
+      }
+      g.globalCompositeOperation = 'source-over';
+      return c;
+    }
+
+    _isBlockedForMap(mapName, col, row) {
+      if (mapName !== 'circle') return false;
+      const cx = (COLS - 1) / 2;
+      const cy = (ROWS - 1) / 2;
+      const r = Math.min(COLS, ROWS) / 2 - 1.5;
+      const dx = col - cx;
+      const dy = row - cy;
+      return dx * dx + dy * dy > r * r;
     }
 
     shakeScreen(amp, time) {
@@ -160,7 +209,7 @@
       if (version === this.territoryVersion) return;
       this._updateColors(players);
       const g = this.gctx;
-      g.clearRect(0, 0, COLS, ROWS);
+      g.clearRect(0, 0, COLS * 2, ROWS * 2);
       for (let i = 0; i < NP.TOTAL; i++) {
         const id = grid[i];
         if (!id) continue;
@@ -169,7 +218,7 @@
         const c = i % COLS;
         const r = (i / COLS) | 0;
         g.fillStyle = ((c + r) & 1) ? col.fill2 : col.fill;
-        g.fillRect(c, r, 1, 1);
+        g.fillRect(c * 2, r * 2, 2, 2);
       }
       this.territoryVersion = version;
     }
@@ -180,12 +229,19 @@
       const g = this.mgctx;
       g.clearRect(0, 0, COLS, ROWS);
       for (let i = 0; i < NP.TOTAL; i++) {
+        const c = i % COLS;
+        const r = (i / COLS) | 0;
+        if (this._isBlocked(c, r)) {
+          g.fillStyle = 'rgba(10,40,90,0.9)';
+          g.fillRect(c, r, 1, 1);
+          continue;
+        }
         const id = grid[i];
         if (!id) continue;
         const col = this.miniColors.get(id) || this.ownerColors.get(id);
         if (!col) continue;
         g.fillStyle = col.mini;
-        g.fillRect(i % COLS, (i / COLS) | 0, 1, 1);
+        g.fillRect(c, r, 1, 1);
       }
       this.miniVersion = version;
     }
@@ -414,6 +470,13 @@
       const time = frame.time || 0;
       const dt = frame.dt || 0;
 
+      if (frame.map && frame.map !== this.mapName) {
+        this.mapName = frame.map;
+        this.waterCanvas = this._buildWaterCanvas(this.mapName);
+        this.territoryVersion = -1;
+        this.miniVersion = -1;
+      }
+
       this._updateTerritoryCache(grid, frame.gridVersion, players);
       this._updateMiniCache(grid, frame.gridVersion, players);
 
@@ -517,10 +580,16 @@
         }
       }
 
-      // Territory fills
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(this.gridCanvas, 0, 0, COLS, ROWS, 0, 0, WORLD, WORLD);
+      // Water for blocked (non-playable) cells, e.g. outside a circular arena.
       ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(this.waterCanvas, 0, 0, COLS * 2, ROWS * 2, 0, 0, WORLD, WORLD);
+
+      // Territory fills: smooth upscale so the arena never looks like pixel art.
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.filter = 'blur(0.4px)';
+      ctx.drawImage(this.gridCanvas, 0, 0, COLS * 2, ROWS * 2, 0, 0, WORLD, WORLD);
+      ctx.filter = 'none';
 
       // Territory borders, batched per owner
       this._drawTerritoryBorders(ctx, grid, viewX0, viewY0, viewX1, viewY1, zoom);
@@ -605,32 +674,61 @@
       this._drawParticles(ctx);
 
       // Arena wall: the border is a solid neon wall, not a death zone.
-      const wallW = CELL * 2;
-      if (this.wallPattern) {
-        ctx.fillStyle = this.wallPattern;
-        ctx.fillRect(-wallW, -wallW, WORLD + wallW * 2, wallW);
-        ctx.fillRect(-wallW, WORLD, WORLD + wallW * 2, wallW);
-        ctx.fillRect(-wallW, 0, wallW, WORLD);
-        ctx.fillRect(WORLD, 0, wallW, WORLD);
-      }
       ctx.save();
-      if (!this.lowFx) {
-        ctx.shadowColor = '#ff4fd8';
-        ctx.shadowBlur = 26;
+      if (this.mapName === 'circle') {
+        const cx = WORLD / 2;
+        const cy = WORLD / 2;
+        const r = (Math.min(COLS, ROWS) / 2 - 1.5) * CELL;
+        if (!this.lowFx) {
+          ctx.shadowColor = '#ff4fd8';
+          ctx.shadowBlur = 26;
+        }
+        ctx.strokeStyle = 'rgba(255,79,216,0.95)';
+        ctx.lineWidth = this.lowFx ? 10 : 7;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, TAU);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(110,230,255,0.8)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r - 6, 0, TAU);
+        ctx.stroke();
+        ctx.setLineDash([CELL * 0.9, CELL * 0.9]);
+        ctx.lineDashOffset = -time * 70;
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r - 14, 0, TAU);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        const wallW = CELL * 2;
+        if (this.wallPattern) {
+          ctx.fillStyle = this.wallPattern;
+          ctx.fillRect(-wallW, -wallW, WORLD + wallW * 2, wallW);
+          ctx.fillRect(-wallW, WORLD, WORLD + wallW * 2, wallW);
+          ctx.fillRect(-wallW, 0, wallW, WORLD);
+          ctx.fillRect(WORLD, 0, wallW, WORLD);
+        }
+        if (!this.lowFx) {
+          ctx.shadowColor = '#ff4fd8';
+          ctx.shadowBlur = 26;
+        }
+        ctx.strokeStyle = 'rgba(255,79,216,0.95)';
+        ctx.lineWidth = this.lowFx ? 10 : 7;
+        ctx.strokeRect(0, 0, WORLD, WORLD);
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(110,230,255,0.8)';
+        ctx.lineWidth = 2.4;
+        ctx.strokeRect(6, 6, WORLD - 12, WORLD - 12);
+        ctx.setLineDash([CELL * 0.9, CELL * 0.9]);
+        ctx.lineDashOffset = -time * 70;
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+        ctx.lineWidth = 2.6;
+        ctx.strokeRect(17, 17, WORLD - 34, WORLD - 34);
+        ctx.setLineDash([]);
       }
-      ctx.strokeStyle = 'rgba(255,79,216,0.95)';
-      ctx.lineWidth = this.lowFx ? 10 : 7;
-      ctx.strokeRect(0, 0, WORLD, WORLD);
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(110,230,255,0.8)';
-      ctx.lineWidth = 2.4;
-      ctx.strokeRect(6, 6, WORLD - 12, WORLD - 12);
-      ctx.setLineDash([CELL * 0.9, CELL * 0.9]);
-      ctx.lineDashOffset = -time * 70;
-      ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-      ctx.lineWidth = 2.6;
-      ctx.strokeRect(17, 17, WORLD - 34, WORLD - 34);
-      ctx.setLineDash([]);
       ctx.restore();
 
       ctx.restore();

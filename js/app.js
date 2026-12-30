@@ -1280,6 +1280,7 @@
           time: s.clientTime,
           dt,
           paused: offlinePaused,
+          map: s.world ? s.world.map : 'circle',
         });
       } else if (s.mode === 'guest') {
         s.clientTime += dt;
@@ -1292,6 +1293,7 @@
           time: s.clientTime,
           dt,
           paused: false,
+          map: 'circle',
         });
       } else {
         return;

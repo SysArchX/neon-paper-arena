@@ -73,6 +73,9 @@
       this.time = 0;
       this.players = [];
       this.byId = new Map();
+      this.map = (options && options.map) || 'circle';
+      this.blocked = null;
+      this._buildMap(this.map);
 
       (setup || []).forEach((s) => {
         const p = this._makePlayer(s);
@@ -126,6 +129,53 @@
     }
 
     // -------------------------------------------------------------------------
+    // Map shapes: a blocked cell is water / wall and can never be owned.
+    // -------------------------------------------------------------------------
+    _buildMap(name) {
+      this.map = name || 'circle';
+      this.blocked = new Uint8Array(TOTAL);
+      if (this.map === 'circle') {
+        const cx = (COLS - 1) / 2;
+        const cy = (ROWS - 1) / 2;
+        const r = Math.min(COLS, ROWS) / 2 - 1.5;
+        const r2 = r * r;
+        for (let row = 0; row < ROWS; row++) {
+          for (let col = 0; col < COLS; col++) {
+            const dx = col - cx;
+            const dy = row - cy;
+            if (dx * dx + dy * dy > r2) this.blocked[row * COLS + col] = 1;
+          }
+        }
+      }
+    }
+
+    _isBlockedCell(col, row) {
+      if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return true;
+      return !!this.blocked[row * COLS + col];
+    }
+
+    _clampToBounds(p) {
+      if (this.map === 'circle') {
+        const cx = WORLD / 2;
+        const cy = WORLD / 2;
+        const maxR = (Math.min(COLS, ROWS) / 2 - 1.5) * CELL;
+        const dx = p.x - cx;
+        const dy = p.y - cy;
+        const d = Math.hypot(dx, dy);
+        if (d > maxR && d > 0) {
+          const k = maxR / d;
+          p.x = cx + dx * k;
+          p.y = cy + dy * k;
+        }
+      } else {
+        if (p.x < BOUND || p.x > WORLD - BOUND || p.y < BOUND || p.y > WORLD - BOUND) {
+          p.x = NP.clamp(p.x, BOUND, WORLD - BOUND);
+          p.y = NP.clamp(p.y, BOUND, WORLD - BOUND);
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
     // Spawning and territory bookkeeping
     // -------------------------------------------------------------------------
     spawnPlayer(p, initial) {
@@ -143,6 +193,7 @@
         for (let dr = -NP.BASE_RADIUS; dr <= NP.BASE_RADIUS; dr++) {
           for (let dc = -NP.BASE_RADIUS; dc <= NP.BASE_RADIUS; dc++) {
             const idx = (rr + dr) * COLS + (cc + dc);
+            if (this.blocked && this.blocked[idx]) { occupied += 1000; continue; }
             const own = this.owner[idx];
             if (own !== 0 && own !== p.id) occupied++;
             if (this.trailOwner[idx] !== 0) trails++;
@@ -205,6 +256,11 @@
       for (let i = 0; i < this.players.length; i++) {
         this.players[i].cells = 0;
         this.players[i].pct = 0;
+      }
+      if (this.blocked) {
+        for (let i = 0; i < TOTAL; i++) {
+          if (this.blocked[i] && this.owner[i]) this.owner[i] = 0;
+        }
       }
       for (let i = 0; i < TOTAL; i++) {
         const id = this.owner[i];
@@ -325,10 +381,7 @@
           remaining -= stepLen;
 
           // The arena border is a wall, not a death zone.
-          if (p.x < BOUND || p.x > WORLD - BOUND || p.y < BOUND || p.y > WORLD - BOUND) {
-            p.x = NP.clamp(p.x, BOUND, WORLD - BOUND);
-            p.y = NP.clamp(p.y, BOUND, WORLD - BOUND);
-          }
+          this._clampToBounds(p);
           this._handleCell(p);
         }
         if (p.alive && p.trailCells.length) this._recordTrailPoint(p);
@@ -342,6 +395,11 @@
       if (row < 0) row = 0; else if (row >= ROWS) row = ROWS - 1;
       const idx = row * COLS + col;
       if (idx === p.lastCell) return;
+
+      if (this.blocked && this.blocked[idx]) {
+        p.lastCell = idx;
+        return;
+      }
 
       const ownerId = this.owner[idx];
       const trailing = p.trailCells.length > 0;
@@ -414,7 +472,8 @@
       let head = 0;
       let tail = 0;
 
-      const passable = (idx) => owner[idx] !== p.id && !trailSet.has(idx);
+      const blocked = this.blocked;
+      const passable = (idx) => !blocked[idx] && owner[idx] !== p.id && !trailSet.has(idx);
       const push = (idx) => {
         if (seen[idx] !== stamp && passable(idx)) {
           seen[idx] = stamp;
@@ -422,13 +481,27 @@
         }
       };
 
-      for (let c = 0; c < COLS; c++) {
-        push(c);
-        push((ROWS - 1) * COLS + c);
+      // Blocked cells (water) are treated as already-visited outside space.
+      if (blocked) {
+        for (let i = 0; i < TOTAL; i++) {
+          if (blocked[i]) seen[i] = stamp;
+        }
       }
-      for (let r = 1; r < ROWS - 1; r++) {
-        push(r * COLS);
-        push(r * COLS + COLS - 1);
+
+      // Seed from every playable cell touching the arena boundary (grid edge or water).
+      // This keeps the flood fill correct for non-rectangular maps (e.g. circle).
+      for (let i = 0; i < TOTAL; i++) {
+        if (blocked && blocked[i]) continue;
+        const c = i % COLS;
+        const r = (i / COLS) | 0;
+        let boundary = (c === 0 || c === COLS - 1 || r === 0 || r === ROWS - 1);
+        if (!boundary && blocked) {
+          if ((c > 0 && blocked[i - 1]) || (c < COLS - 1 && blocked[i + 1]) ||
+              (r > 0 && blocked[i - COLS]) || (r < ROWS - 1 && blocked[i + COLS])) {
+            boundary = true;
+          }
+        }
+        if (boundary) push(i);
       }
 
       while (head < tail) {
@@ -442,6 +515,7 @@
 
       const enclosed = [];
       for (let i = 0; i < TOTAL; i++) {
+        if (blocked && blocked[i]) continue;
         if (owner[i] !== p.id && !trailSet.has(i) && seen[i] !== stamp) enclosed.push(i);
       }
       return enclosed;
